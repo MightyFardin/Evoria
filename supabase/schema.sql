@@ -94,3 +94,36 @@ create policy "Allow update site_settings" on public.site_settings for update us
 insert into public.site_settings (id, config)
 values ('default', '{}'::jsonb)
 on conflict (id) do nothing;
+
+-- Admin passcode verification (bcrypt hash stored privately, never readable by anon)
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.admin_secrets (
+  id text primary key default 'default',
+  pin_hash text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.admin_secrets enable row level security;
+revoke all on table public.admin_secrets from anon, authenticated;
+
+-- Replace YOUR_PASSCODE_HERE before running in SQL Editor:
+-- insert into public.admin_secrets (id, pin_hash)
+-- values ('default', extensions.crypt('YOUR_PASSCODE_HERE', extensions.gen_salt('bf')))
+-- on conflict (id) do update set pin_hash = excluded.pin_hash, updated_at = now();
+
+create or replace function public.verify_admin_pin(pin_input text)
+returns boolean
+language sql
+security definer
+set search_path = public, extensions
+as $$
+  select exists (
+    select 1
+    from public.admin_secrets
+    where id = 'default'
+      and pin_hash = extensions.crypt(coalesce(pin_input, ''), pin_hash)
+  );
+$$;
+
+grant execute on function public.verify_admin_pin(text) to anon, authenticated;
