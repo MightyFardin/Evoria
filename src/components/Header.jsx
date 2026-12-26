@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Moon, Search, Sun, X } from 'lucide-react';
+import { Moon, Search, ShoppingBag, Sun, X } from 'lucide-react';
 
 export default function Header({
   settings,
@@ -11,6 +11,8 @@ export default function Header({
   onSearchChange,
   hasCombos,
   hasOffers,
+  bagCount = 0,
+  onOpenBag,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef(null);
@@ -67,7 +69,7 @@ export default function Header({
         </div>
 
         {/* Right: Minimal controls */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {searchOpen && (
             <div className="hidden sm:flex items-center border border-[#d6cfc4] dark:border-neutral-700 rounded-lg bg-[#fcfbf9] dark:bg-[#141414] px-2.5 h-8 w-52 lg:w-64">
               <Search className="w-3.5 h-3.5 text-neutral-400 shrink-0 mr-2" />
@@ -137,6 +139,20 @@ export default function Header({
             className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-[#efece6] dark:hover:bg-neutral-800/70 transition-colors"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBag}
+            aria-label={`Open bag (${bagCount} items)`}
+            className="relative h-9 w-9 rounded-lg flex items-center justify-center text-neutral-800 dark:text-neutral-200 hover:bg-[#efece6] dark:hover:bg-neutral-800/70 transition-colors"
+          >
+            <ShoppingBag className="w-4 h-4" />
+            {bagCount > 0 && (
+              <span className="absolute top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-[10px] font-bold flex items-center justify-center leading-none tabular-nums">
+                {bagCount}
+              </span>
+            )}
           </button>
         </div>
       </div>

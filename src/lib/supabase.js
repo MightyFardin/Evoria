@@ -46,6 +46,8 @@ function mapRowToProduct(row) {
     priceUSD: Number(row.price_usd) || 0,
     status: row.status || 'In Stock',
     isNew: Boolean(row.is_new),
+    isFeatured: Boolean(row.is_featured),
+    sortOrder: Number(row.sort_order) || 0,
     keyActive: row.key_active || '',
     skinTypes: Array.isArray(row.skin_types) ? row.skin_types : [],
     routine: row.routine || 'AM / PM',
@@ -77,6 +79,8 @@ function mapProductToRow(product) {
     price_usd: priceUSD,
     status: product.status || 'In Stock',
     is_new: Boolean(product.isNew),
+    is_featured: Boolean(product.isFeatured),
+    sort_order: Number(product.sortOrder) || 0,
     key_active: product.keyActive || '',
     skin_types: product.skinTypes || [],
     routine: product.routine || 'AM / PM',
@@ -91,10 +95,20 @@ export async function fetchSupabaseProducts() {
   const { data, error } = await supabase
     .from('products')
     .select('*')
+    .order('sort_order', { ascending: true })
     .order('created_at', { ascending: false });
 
   if (error) throw error;
   return (data || []).map(mapRowToProduct);
+}
+
+export async function updateSupabaseProductOrder(pairs) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  await Promise.all(
+    pairs.map(({ id, sortOrder }) =>
+      supabase.from('products').update({ sort_order: sortOrder }).eq('id', id)
+    )
+  );
 }
 
 export async function createSupabaseProduct(product) {

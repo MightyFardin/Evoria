@@ -12,6 +12,8 @@ create table if not exists public.products (
   price_usd numeric not null default 0,
   status text not null default 'In Stock',
   is_new boolean not null default false,
+  is_featured boolean not null default false,
+  sort_order integer not null default 0,
   key_active text not null default '',
   skin_types text[] not null default '{}',
   routine text not null default 'AM / PM',

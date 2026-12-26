@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   Copy,
   Download,
@@ -20,29 +22,28 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Star,
   Sun,
   Trash2,
-  Upload,
   Wrench,
   X,
 } from 'lucide-react';
+import ImageUploader from '../components/ImageUploader';
 import {
-  CATEGORIES,
   formatMoney,
   formatPrice,
   getDiscountPercent,
 } from '../data/products';
-import { isCloudinaryConfigured, uploadToCloudinary } from '../lib/cloudinary';
+import { isCloudinaryConfigured } from '../lib/cloudinary';
 import { isSupabaseConfigured, verifyAdminPin } from '../lib/supabase';
 import {
+  DEFAULT_CATEGORIES,
   DEFAULT_SITE_SETTINGS,
   buildMessengerUrl,
   buildWhatsAppUrl,
   downloadCatalogCSV,
   downloadCatalogJSON,
 } from '../lib/settings';
-
-const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c !== 'All');
 
 const NAV_TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -63,6 +64,7 @@ const EMPTY_PRODUCT = {
   comparePriceBDT: '',
   status: 'In Stock',
   isNew: false,
+  isFeatured: false,
   keyActive: '',
   description: '',
   image: '',
@@ -139,6 +141,7 @@ export default function AdminPage({
   onCreateProduct,
   onUpdateProduct,
   onDeleteProduct,
+  onReorderProducts,
   onCreateCombo,
   onUpdateCombo,
   onDeleteCombo,
@@ -158,6 +161,8 @@ export default function AdminPage({
   const [tab, setTab] = useState('overview');
   const [productSearch, setProductSearch] = useState('');
   const [productFilter, setProductFilter] = useState('all');
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [form, setForm] = useState(EMPTY_PRODUCT);
   const [comboForm, setComboForm] = useState(EMPTY_COMBO);
   const [draft, setDraft] = useState(settings);
@@ -174,6 +179,113 @@ export default function AdminPage({
   useEffect(() => {
     document.title = `${settings.siteName || 'Evoria'} — Admin`;
   }, [settings.siteName]);
+
+  const categoryList = useMemo(() => {
+    const base =
+      Array.isArray(settings.categories) && settings.categories.length
+        ? settings.categories
+        : DEFAULT_CATEGORIES;
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    const extra = [];
+    for (const p of products) {
+      const cat = String(p.category || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        extra.push(cat);
+      }
+    }
+    return [...base, ...extra];
+  }, [settings.categories, products]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    for (const p of products) {
+      const key = String(p.category || '').trim().toLowerCase();
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [products]);
+
+  const handleAddCategory = async (nameInput, selectInForm = false) => {
+    const trimmed = String(nameInput || '').trim();
+    if (!trimmed) {
+      setError('Enter a category name.');
+      return;
+    }
+    const existing = categoryList.find(
+      (c) => c.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      if (selectInForm) {
+        setForm((prev) => ({ ...prev, category: existing }));
+        setShowAddCategory(false);
+        setNewCategoryName('');
+      }
+      setNotice(`Category "${existing}" already exists.`);
+      return;
+    }
+
+    const nextCategories = [...categoryList, trimmed];
+    setSaving(true);
+    setError('');
+    try {
+      await onSaveSettings({ ...settings, categories: nextCategories });
+      if (selectInForm) {
+        setForm((prev) => ({ ...prev, category: trimmed }));
+        setShowAddCategory(false);
+      }
+      setNewCategoryName('');
+      setNotice(`Added category "${trimmed}".`);
+    } catch (err) {
+      setError(err.message || 'Could not add category.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCategory = async (cat) => {
+    const count = categoryCounts[cat.toLowerCase()] || 0;
+    if (count > 0) {
+      setError(
+        `Cannot remove "${cat}" while ${count} product${
+          count === 1 ? ' uses' : 's use'
+        } it. Reassign those products first.`
+      );
+      return;
+    }
+    if (categoryList.length <= 1) {
+      setError('At least one category must remain.');
+      return;
+    }
+    const nextCategories = categoryList.filter((c) => c !== cat);
+    setSaving(true);
+    setError('');
+    try {
+      await onSaveSettings({ ...settings, categories: nextCategories });
+      if (form.category === cat) {
+        setForm((prev) => ({ ...prev, category: nextCategories[0] || '' }));
+      }
+      setNotice(`Removed category "${cat}".`);
+    } catch (err) {
+      setError(err.message || 'Could not remove category.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMoveCategory = async (idx, dir) => {
+    const swapIdx = idx + dir;
+    if (swapIdx < 0 || swapIdx >= categoryList.length) return;
+    const next = [...categoryList];
+    const [moved] = next.splice(idx, 1);
+    next.splice(swapIdx, 0, moved);
+    setError('');
+    try {
+      await onSaveSettings({ ...settings, categories: next });
+    } catch (err) {
+      setError(err.message || 'Could not reorder categories.');
+    }
+  };
 
   const stats = useMemo(() => {
     const offers = products.filter((p) => getDiscountPercent(p) > 0).length;
@@ -226,28 +338,6 @@ export default function AdminPage({
     setNotice('');
   };
 
-  const handleUpload = async (e, target) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError('');
-    setNotice('');
-    setUploading(target);
-    try {
-      const { url } = await uploadToCloudinary(file);
-      if (target === 'product') setForm((prev) => ({ ...prev, image: url }));
-      else if (target === 'combo')
-        setComboForm((prev) => ({ ...prev, image: url }));
-      else if (target === 'banner')
-        setDraft((prev) => ({ ...prev, bannerImage: url }));
-      setNotice('Image uploaded to Cloudinary.');
-    } catch (err) {
-      setError(err.message || 'Upload failed');
-    } finally {
-      setUploading('');
-      e.target.value = '';
-    }
-  };
-
   const resetProductForm = () => {
     setForm(EMPTY_PRODUCT);
     setEditingId(null);
@@ -267,6 +357,7 @@ export default function AdminPage({
       comparePriceBDT: p.comparePriceBDT ? String(p.comparePriceBDT) : '',
       status: p.status || 'In Stock',
       isNew: Boolean(p.isNew),
+      isFeatured: Boolean(p.isFeatured),
       keyActive: p.keyActive || '',
       description: p.description || '',
       image: p.image || '',
@@ -313,6 +404,34 @@ export default function AdminPage({
     }
   };
 
+  const toggleFeatured = async (p) => {
+    try {
+      await onUpdateProduct(p.id, { ...p, isFeatured: !p.isFeatured });
+      setNotice(
+        !p.isFeatured
+          ? `"${p.name}" marked as Featured.`
+          : `"${p.name}" removed from Featured.`
+      );
+    } catch (err) {
+      setError(err.message || 'Could not update featured state');
+    }
+  };
+
+  const moveProduct = async (productId, direction) => {
+    const idx = products.findIndex((p) => p.id === productId);
+    const swapIdx = idx + direction;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= products.length) return;
+    const next = [...products];
+    const [moved] = next.splice(idx, 1);
+    next.splice(swapIdx, 0, moved);
+    const normalized = next.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+    try {
+      await onReorderProducts(normalized);
+    } catch (err) {
+      setError(err.message || 'Could not reorder products');
+    }
+  };
+
   const submitProduct = async (e) => {
     e.preventDefault();
     setError('');
@@ -350,6 +469,10 @@ export default function AdminPage({
       priceUSD,
       status: form.status,
       isNew: Boolean(form.isNew),
+      isFeatured: Boolean(form.isFeatured),
+      sortOrder: editingId
+        ? products.find((p) => p.id === editingId)?.sortOrder || 0
+        : 0,
       keyActive: form.keyActive.trim(),
       routine: 'AM / PM',
       skinTypes: [],
@@ -863,32 +986,18 @@ export default function AdminPage({
                   )}
                 </div>
 
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={form.image}
-                    onChange={(e) => setForm({ ...form, image: e.target.value })}
-                    placeholder="Image URL"
-                    className="input-field"
-                  />
-                  <label
-                    className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
-                      uploading === 'product' ? 'opacity-60 pointer-events-none' : ''
-                    }`}
-                  >
-                    {uploading === 'product' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleUpload(e, 'product')}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                <ImageUploader
+                  label="Product Photo"
+                  value={form.image}
+                  onChange={(url) => setForm((prev) => ({ ...prev, image: url }))}
+                  onUploadingChange={(busy) =>
+                    setUploading(busy ? 'product' : '')
+                  }
+                  placeholder="Or paste direct image URL"
+                  aspectClass="aspect-[4/3]"
+                  defaultCropPreset="product"
+                  fit={draft.imageFit || 'cover'}
+                />
 
                 <input
                   type="text"
@@ -917,25 +1026,77 @@ export default function AdminPage({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className="input-field"
-                  >
-                    {PRODUCT_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={form.volume}
-                    onChange={(e) => setForm({ ...form, volume: e.target.value })}
-                    placeholder="Size (e.g. 30 ml)"
-                    className="input-field"
-                  />
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] text-neutral-500">
+                          Category
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddCategory((s) => !s)}
+                          className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300 underline underline-offset-2"
+                        >
+                          {showAddCategory ? 'Cancel' : '+ New'}
+                        </button>
+                      </div>
+                      <select
+                        value={form.category}
+                        onChange={(e) =>
+                          setForm({ ...form, category: e.target.value })
+                        }
+                        className="input-field"
+                      >
+                        {categoryList.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-neutral-500 mb-1">
+                        Size
+                      </label>
+                      <input
+                        type="text"
+                        value={form.volume}
+                        onChange={(e) =>
+                          setForm({ ...form, volume: e.target.value })
+                        }
+                        placeholder="30 ml"
+                        className="input-field"
+                      />
+                    </div>
+                  </div>
+
+                  {showAddCategory && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newCategoryName}
+                        onChange={(e) => setNewCategoryName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCategory(newCategoryName, true);
+                          }
+                        }}
+                        placeholder="New category (e.g. Lip Care)"
+                        autoFocus
+                        className="input-field py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleAddCategory(newCategoryName, true)}
+                        className="btn-primary py-1.5 px-3 text-xs shrink-0"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1059,11 +1220,18 @@ export default function AdminPage({
                   ))}
                 </div>
 
-                <ToggleRow
-                  label="Mark as New"
-                  checked={form.isNew}
-                  onChange={(val) => setForm({ ...form, isNew: val })}
-                />
+                <div className="divide-y divide-[#e5e0d8]/70 dark:divide-neutral-800/70">
+                  <ToggleRow
+                    label="Mark as New"
+                    checked={form.isNew}
+                    onChange={(val) => setForm({ ...form, isNew: val })}
+                  />
+                  <ToggleRow
+                    label="Featured (show first)"
+                    checked={form.isFeatured}
+                    onChange={(val) => setForm({ ...form, isFeatured: val })}
+                  />
+                </div>
 
                 <button
                   type="submit"
@@ -1117,19 +1285,48 @@ export default function AdminPage({
                 </div>
 
                 <div className="rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] divide-y divide-[#e5e0d8] dark:divide-neutral-800 px-3 sm:px-4">
-                  {filteredList.map((p) => {
+                  {filteredList.map((p, rowIdx) => {
                     const discount = getDiscountPercent(p);
+                    const canReorder = !productSearch.trim() && productFilter === 'all';
                     return (
                       <div
                         key={p.id}
-                        className="py-3 flex items-center justify-between gap-3"
+                        className="py-3 flex items-center justify-between gap-2 sm:gap-3"
                       >
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                          {canReorder && (
+                            <div className="flex flex-col shrink-0">
+                              <button
+                                type="button"
+                                disabled={rowIdx === 0}
+                                onClick={() => moveProduct(p.id, -1)}
+                                title="Move up"
+                                aria-label={`Move ${p.name} up`}
+                                className="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-white disabled:opacity-25"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowIdx === filteredList.length - 1}
+                                onClick={() => moveProduct(p.id, 1)}
+                                title="Move down"
+                                aria-label={`Move ${p.name} down`}
+                                className="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-white disabled:opacity-25"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
                           {p.image ? (
                             <img
                               src={p.image}
                               alt=""
-                              className="w-10 h-11 rounded object-cover bg-[#efece6] dark:bg-[#1e1e1e] shrink-0"
+                              className={`w-10 h-11 rounded bg-[#efece6] dark:bg-[#1e1e1e] shrink-0 ${
+                                draft.imageFit === 'contain'
+                                  ? 'object-contain p-0.5'
+                                  : 'object-cover'
+                              }`}
                             />
                           ) : (
                             <div className="w-10 h-11 rounded bg-[#efece6] dark:bg-[#1e1e1e] shrink-0" />
@@ -1162,16 +1359,33 @@ export default function AdminPage({
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span className="text-sm font-bold text-neutral-900 dark:text-white tabular-nums mr-1.5">
+                        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                          <span className="hidden sm:inline text-sm font-bold text-neutral-900 dark:text-white tabular-nums mr-1">
                             {formatPrice(p, currency)}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleFeatured(p)}
+                            title={p.isFeatured ? 'Unfeature' : 'Mark as featured'}
+                            aria-label={p.isFeatured ? `Unfeature ${p.name}` : `Feature ${p.name}`}
+                            className={`w-7 h-7 rounded flex items-center justify-center hover:bg-[#efece6] dark:hover:bg-neutral-800 ${
+                              p.isFeatured
+                                ? 'text-amber-500'
+                                : 'text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                            }`}
+                          >
+                            <Star
+                              className={`w-3.5 h-3.5 ${
+                                p.isFeatured ? 'fill-current' : ''
+                              }`}
+                            />
+                          </button>
                           <button
                             type="button"
                             onClick={() => duplicateProduct(p)}
                             title="Duplicate"
                             aria-label={`Duplicate ${p.name}`}
-                            className="w-7 h-7 rounded flex items-center justify-center text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                            className="w-7 h-7 rounded hidden sm:flex items-center justify-center text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-[#efece6] dark:hover:bg-neutral-800"
                           >
                             <Copy className="w-3.5 h-3.5" />
                           </button>
@@ -1222,34 +1436,20 @@ export default function AdminPage({
                   )}
                 </div>
 
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={comboForm.image}
-                    onChange={(e) =>
-                      setComboForm({ ...comboForm, image: e.target.value })
-                    }
-                    placeholder="Combo image URL"
-                    className="input-field"
-                  />
-                  <label
-                    className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
-                      uploading === 'combo' ? 'opacity-60 pointer-events-none' : ''
-                    }`}
-                  >
-                    {uploading === 'combo' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleUpload(e, 'combo')}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                <ImageUploader
+                  label="Combo Photo"
+                  value={comboForm.image}
+                  onChange={(url) =>
+                    setComboForm((prev) => ({ ...prev, image: url }))
+                  }
+                  onUploadingChange={(busy) =>
+                    setUploading(busy ? 'combo' : '')
+                  }
+                  placeholder="Or paste direct image URL"
+                  aspectClass="aspect-[16/10]"
+                  defaultCropPreset="combo"
+                  fit={draft.imageFit || 'cover'}
+                />
 
                 <input
                   type="text"
@@ -1719,36 +1919,20 @@ export default function AdminPage({
 
                 {draft.showBanner && (
                   <div className="space-y-3 pb-2">
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        value={draft.bannerImage}
-                        onChange={(e) =>
-                          setDraft({ ...draft, bannerImage: e.target.value })
-                        }
-                        placeholder="Banner image URL"
-                        className="input-field"
-                      />
-                      <label
-                        className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
-                          uploading === 'banner'
-                            ? 'opacity-60 pointer-events-none'
-                            : ''
-                        }`}
-                      >
-                        {uploading === 'banner' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="w-3.5 h-3.5" />
-                        )}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleUpload(e, 'banner')}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
+                    <ImageUploader
+                      label="Banner Image"
+                      value={draft.bannerImage}
+                      onChange={(url) =>
+                        setDraft((prev) => ({ ...prev, bannerImage: url }))
+                      }
+                      onUploadingChange={(busy) =>
+                        setUploading(busy ? 'banner' : '')
+                      }
+                      placeholder="Or paste direct image URL"
+                      aspectClass="aspect-[21/9]"
+                      defaultCropPreset="banner"
+                      fit="cover"
+                    />
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
@@ -1854,6 +2038,21 @@ export default function AdminPage({
                       <option value="4">4 per row</option>
                     </select>
                   </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Image Fit (all screens)
+                    </label>
+                    <select
+                      value={draft.imageFit || 'cover'}
+                      onChange={(e) =>
+                        setDraft({ ...draft, imageFit: e.target.value })
+                      }
+                      className="input-field"
+                    >
+                      <option value="cover">Cover — fill frame cleanly (editorial photos)</option>
+                      <option value="contain">Contain — show full bottle (cutout / white bg photos)</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div className="divide-y divide-[#e5e0d8]/70 dark:divide-neutral-800/70 pt-1">
@@ -1877,6 +2076,159 @@ export default function AdminPage({
                     onChange={(val) =>
                       setDraft({ ...draft, showBrandFilter: val })
                     }
+                  />
+                </div>
+              </section>
+
+              {/* Manage Categories */}
+              <section className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3">
+                <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  Categories ({categoryList.length})
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  Add, reorder, or remove categories shown on the storefront tabs and product dropdown.
+                </p>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCategory(newCategoryName, false);
+                      }
+                    }}
+                    placeholder="New category name (e.g. Lip Care)"
+                    className="input-field"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleAddCategory(newCategoryName, false)}
+                    className="btn-secondary shrink-0 px-4 text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[#e5e0d8] dark:divide-neutral-800 border-t border-[#e5e0d8] dark:border-neutral-800">
+                  {categoryList.map((cat, idx) => {
+                    const count = categoryCounts[cat.toLowerCase()] || 0;
+                    return (
+                      <div
+                        key={cat}
+                        className="py-2 flex items-center justify-between gap-2 text-sm"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex flex-col shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveCategory(idx, -1)}
+                              aria-label={`Move ${cat} up`}
+                              className="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === categoryList.length - 1}
+                              onClick={() => handleMoveCategory(idx, 1)}
+                              aria-label={`Move ${cat} down`}
+                              className="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <span className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                            {cat}
+                          </span>
+                          <span className="text-xs text-neutral-400 tabular-nums">
+                            {count}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCategory(cat)}
+                          title={
+                            count > 0
+                              ? `Used by ${count} product(s)`
+                              : `Delete ${cat}`
+                          }
+                          aria-label={`Delete ${cat}`}
+                          className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
+                            count > 0
+                              ? 'text-neutral-300 dark:text-neutral-700 cursor-not-allowed'
+                              : 'text-neutral-400 hover:text-red-500 hover:bg-[#efece6] dark:hover:bg-neutral-800'
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Delivery Charge Strip (#4) */}
+              <section className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3">
+                <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  Delivery Info &amp; Charges
+                </h2>
+
+                <ToggleRow
+                  label="Show delivery strip above footer"
+                  hint="Also sets the delivery fee inside the Order Bag"
+                  checked={draft.showDeliveryStrip}
+                  onChange={(val) =>
+                    setDraft({ ...draft, showDeliveryStrip: val })
+                  }
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Inside Dhaka (BDT)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={draft.deliveryDhaka}
+                      onChange={(e) =>
+                        setDraft({ ...draft, deliveryDhaka: e.target.value })
+                      }
+                      className="input-field tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Outside Dhaka (BDT)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={draft.deliveryOutside}
+                      onChange={(e) =>
+                        setDraft({ ...draft, deliveryOutside: e.target.value })
+                      }
+                      className="input-field tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Extra Note (e.g. Cash on Delivery)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.deliveryNote}
+                    onChange={(e) =>
+                      setDraft({ ...draft, deliveryNote: e.target.value })
+                    }
+                    className="input-field"
                   />
                 </div>
               </section>

@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
 import { formatMoney, formatPrice, getDiscountPercent } from '../data/products';
+import { getOptimizedImageUrl } from '../lib/cloudinary';
 
-export default function ProductCard({ product, currency, onSelect }) {
+export default function ProductCard({
+  product,
+  currency,
+  imageFit = 'cover',
+  onSelect,
+}) {
   const [imgFailed, setImgFailed] = useState(false);
   const discount = getDiscountPercent(product);
   const isOut = product.status === 'Out of Stock';
+  const isContain = imageFit === 'contain';
+  const imgSrc = getOptimizedImageUrl(product.image, {
+    width: 640,
+    fit: imageFit,
+  });
 
   return (
     <button
@@ -12,17 +23,22 @@ export default function ProductCard({ product, currency, onSelect }) {
       onClick={() => onSelect(product)}
       className="text-left group cursor-pointer flex flex-col w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500 rounded-lg"
     >
-      {/* Photo */}
-      <div className="relative aspect-[4/5] w-full rounded-lg overflow-hidden bg-[#efece6] dark:bg-[#171717] mb-2.5 sm:mb-3">
-        {!imgFailed && product.image ? (
+      {/* Photo — edge-to-edge fit across all screens */}
+      <div
+        className={`relative aspect-[4/5] w-full rounded-lg overflow-hidden bg-[#efece6] dark:bg-[#171717] mb-2.5 sm:mb-3 ${
+          isContain ? 'flex items-center justify-center' : ''
+        }`}
+      >
+        {!imgFailed && imgSrc ? (
           <img
-            src={product.image}
+            src={imgSrc}
             alt={product.name}
             loading="lazy"
+            decoding="async"
             onError={() => setImgFailed(true)}
-            className={`w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
-              isOut ? 'opacity-60' : ''
-            }`}
+            className={`w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
+              isContain ? 'object-contain' : 'object-cover object-center'
+            } ${isOut ? 'opacity-60' : ''}`}
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-xs text-neutral-400">
@@ -41,7 +57,7 @@ export default function ProductCard({ product, currency, onSelect }) {
         ) : null}
       </div>
 
-      {/* Text — minimal and readable on mobile */}
+      {/* Text */}
       <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 w-full">
         <span className="truncate">{product.brand}</span>
         <span className="shrink-0 tabular-nums">{product.volume}</span>

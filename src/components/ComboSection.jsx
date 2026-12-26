@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
 import { formatMoney } from '../data/products';
+import { getOptimizedImageUrl } from '../lib/cloudinary';
 
-function ComboCard({ combo, currency, onSelect }) {
+function ComboCard({ combo, currency, imageFit = 'cover', onSelect }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const hasSavings =
-    Number(combo.comparePriceBDT) > Number(combo.priceBDT);
+  const hasSavings = Number(combo.comparePriceBDT) > Number(combo.priceBDT);
   const savingsBDT = hasSavings
     ? Number(combo.comparePriceBDT) - Number(combo.priceBDT)
     : 0;
+  const isContain = imageFit === 'contain';
+  const imgSrc = getOptimizedImageUrl(combo.image, {
+    width: 900,
+    fit: imageFit,
+  });
 
   return (
     <button
@@ -15,14 +20,21 @@ function ComboCard({ combo, currency, onSelect }) {
       onClick={() => onSelect(combo)}
       className="text-left group flex flex-col rounded-xl overflow-hidden border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-[#bfb6a8] dark:hover:border-neutral-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
     >
-      <div className="relative aspect-[16/10] w-full bg-[#efece6] dark:bg-[#1a1a1a] overflow-hidden">
-        {!imgFailed && combo.image ? (
+      <div
+        className={`relative aspect-[16/10] w-full bg-[#efece6] dark:bg-[#1a1a1a] overflow-hidden ${
+          isContain ? 'flex items-center justify-center' : ''
+        }`}
+      >
+        {!imgFailed && imgSrc ? (
           <img
-            src={combo.image}
+            src={imgSrc}
             alt={combo.name}
             loading="lazy"
+            decoding="async"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+            className={`w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
+              isContain ? 'object-contain' : 'object-cover object-center'
+            }`}
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-xs text-neutral-400">
@@ -32,8 +44,7 @@ function ComboCard({ combo, currency, onSelect }) {
 
         {(combo.tag || hasSavings) && (
           <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-[11px] font-semibold">
-            {combo.tag ||
-              `Save ${formatMoney(savingsBDT, currency)}`}
+            {combo.tag || `Save ${formatMoney(savingsBDT, currency)}`}
           </span>
         )}
       </div>
@@ -77,6 +88,7 @@ export default function ComboSection({
   combos,
   currency,
   heading = 'Combo Offers',
+  imageFit = 'cover',
   onSelect,
 }) {
   if (!combos?.length) return null;
@@ -98,6 +110,7 @@ export default function ComboSection({
             key={combo.id}
             combo={combo}
             currency={currency}
+            imageFit={imageFit}
             onSelect={onSelect}
           />
         ))}

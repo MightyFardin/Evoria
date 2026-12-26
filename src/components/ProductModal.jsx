@@ -1,22 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MessageCircle, Send, X } from 'lucide-react';
+import { track } from '@vercel/analytics';
+import { Check, MessageCircle, Send, ShoppingBag, X } from 'lucide-react';
 import { formatMoney, getDiscountPercent } from '../data/products';
+import { getOptimizedImageUrl } from '../lib/cloudinary';
 import {
   buildMessengerUrl,
   buildWhatsAppUrl,
+  copyTextReliable,
   formatOrderMessage,
 } from '../lib/settings';
 
-export default function ProductModal({ product, currency, settings, onClose }) {
+export default function ProductModal({
+  product,
+  currency,
+  settings,
+  onAddToBag,
+  onClose,
+}) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
   const [msgrHint, setMsgrHint] = useState(false);
+  const [added, setAdded] = useState(false);
 
   useEffect(() => {
     setSelectedIdx(0);
     setImgFailed(false);
     setMsgrHint(false);
+    setAdded(false);
   }, [product?.id]);
 
   useEffect(() => {
@@ -37,6 +48,11 @@ export default function ProductModal({ product, currency, settings, onClose }) {
 
   const isCombo = Boolean(product.isCombo);
   const usdRate = Number(settings?.usdRate) > 0 ? Number(settings.usdRate) : 120;
+  const isContain = settings?.imageFit === 'contain';
+  const imgSrc = getOptimizedImageUrl(product.image, {
+    width: 1000,
+    fit: settings?.imageFit || 'cover',
+  });
 
   const rawVariants =
     !isCombo && Array.isArray(product.variants) && product.variants.length
@@ -74,6 +90,8 @@ export default function ProductModal({ product, currency, settings, onClose }) {
     ? 'Sold out'
     : product.status || 'In Stock';
 
+  const isOut = statusText === 'Sold out';
+
   const priceDisplay = formatMoney(
     currentPriceBDT,
     currency,
@@ -104,37 +122,37 @@ export default function ProductModal({ product, currency, settings, onClose }) {
   const waHref = buildWhatsAppUrl(settings, orderMsg);
   const messengerHref = buildMessengerUrl(settings, orderMsg, refSlug);
 
-  const copyTextFallback = async (text) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
-    } catch {
-      // fall through to legacy copy
-    }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch {
-      return false;
-    }
-  };
-
   const handleMessengerClick = async (e) => {
     e.preventDefault();
-    await copyTextFallback(orderMsg);
+    await copyTextReliable(orderMsg);
+    try {
+      track('order_messenger', { name: product.name, isCombo });
+    } catch {
+      // no-op
+    }
     setMsgrHint(true);
     window.open(messengerHref, '_blank', 'noopener,noreferrer');
     setTimeout(() => setMsgrHint(false), 5000);
+  };
+
+  const handleAddToBag = () => {
+    onAddToBag?.({
+      key: `${isCombo ? 'combo' : 'prod'}:${product.id}:${activeVariant.volume || ''}`,
+      id: product.id,
+      isCombo,
+      name: product.name,
+      brand: product.brand || '',
+      volume: isCombo ? '' : activeVariant.volume || '',
+      priceBDT: currentPriceBDT,
+      image: product.image || '',
+    });
+    try {
+      track('add_to_bag', { name: product.name, isCombo });
+    } catch {
+      // no-op
+    }
+    setAdded(true);
+    setTimeout(() => setAdded(false), 1600);
   };
 
   return createPortal(
@@ -158,14 +176,20 @@ export default function ProductModal({ product, currency, settings, onClose }) {
           <X className="w-4 h-4" />
         </button>
 
-        {/* Photo */}
-        <div className="relative bg-[#efece6] dark:bg-[#1a1a1a] aspect-[4/3] md:aspect-auto md:min-h-[380px] overflow-hidden shrink-0">
-          {!imgFailed && product.image ? (
+        {/* Photo — clean framing across all viewports */}
+        <div
+          className={`relative bg-[#efece6] dark:bg-[#1a1a1a] w-full aspect-[4/3] max-h-[42dvh] md:max-h-none md:aspect-auto md:min-h-[400px] overflow-hidden shrink-0 ${
+            isContain ? 'flex items-center justify-center' : ''
+          }`}
+        >
+          {!imgFailed && imgSrc ? (
             <img
-              src={product.image}
+              src={imgSrc}
               alt={product.name}
               onError={() => setImgFailed(true)}
-              className="w-full h-full object-cover"
+              className={`w-full h-full ${
+                isContain ? 'object-contain' : 'object-cover object-center'
+              }`}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-sm text-neutral-400">
@@ -200,7 +224,7 @@ export default function ProductModal({ product, currency, settings, onClose }) {
             </span>
             {showDiscount && (
               <span className="text-sm text-neutral-400 line-through tabular-nums">
-                {formatMoney(compareBDT, currency)}
+                {originalPriceDisplay}
               </span>
             )}
           </div>
@@ -254,13 +278,40 @@ export default function ProductModal({ product, currency, settings, onClose }) {
             </div>
           )}
 
-          <div className="mt-auto pt-6 space-y-2.5">
+          <div className="mt-auto pt-6 space-y-2">
+            {/* Add to Bag (#3) */}
+            <button
+              type="button"
+              disabled={isOut}
+              onClick={handleAddToBag}
+              className="btn-primary w-full py-2.5 text-sm"
+            >
+              {added ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Added to Bag</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>{isOut ? 'Sold Out' : 'Add to Bag'}</span>
+                </>
+              )}
+            </button>
+
             <div className="grid grid-cols-2 gap-2">
               <a
                 href={waHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="btn-primary py-2.5 px-3 text-xs sm:text-sm"
+                onClick={() => {
+                  try {
+                    track('order_whatsapp', { name: product.name, isCombo });
+                  } catch {
+                    // no-op
+                  }
+                }}
+                className="btn-secondary py-2 px-3 text-xs sm:text-sm"
               >
                 <MessageCircle className="w-4 h-4 shrink-0" />
                 <span>WhatsApp</span>
@@ -271,7 +322,7 @@ export default function ProductModal({ product, currency, settings, onClose }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={handleMessengerClick}
-                className="btn-secondary py-2.5 px-3 text-xs sm:text-sm"
+                className="btn-secondary py-2 px-3 text-xs sm:text-sm"
               >
                 <Send className="w-4 h-4 shrink-0" />
                 <span>Messenger</span>

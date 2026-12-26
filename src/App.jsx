@@ -5,14 +5,18 @@ import ComboSection from './components/ComboSection';
 import ProductCard from './components/ProductCard';
 import ProductTable from './components/ProductTable';
 import ProductModal from './components/ProductModal';
+import CartDrawer from './components/CartDrawer';
 import AdminPage from './pages/AdminPage';
 import {
-  CATEGORIES,
+  BANNER_IMAGE,
   COMBOS as SAMPLE_COMBOS,
   PRODUCTS as SAMPLE_PRODUCTS,
+  formatMoney,
   getDiscountPercent,
 } from './data/products';
+import { getOptimizedImageUrl } from './lib/cloudinary';
 import {
+  DEFAULT_CATEGORIES,
   DEFAULT_SITE_SETTINGS,
   buildMessengerUrl,
   buildWhatsAppUrl,
@@ -30,7 +34,10 @@ import {
   saveSiteSettings,
   updateSupabaseCombo,
   updateSupabaseProduct,
+  updateSupabaseProductOrder,
 } from './lib/supabase';
+
+const BAG_STORAGE_KEY = 'evoria_bag_v1';
 
 function getNormalizedPath() {
   const path = window.location.pathname.replace(/\/+$/, '');
@@ -48,8 +55,37 @@ export default function App() {
   const [activeBrand, setActiveBrand] = useState('All');
   const [sortBy, setSortBy] = useState('featured');
   const [selectedItem, setSelectedItem] = useState(null);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [bannerImgFailed, setBannerImgFailed] = useState(false);
+
+  useEffect(() => {
+    setBannerImgFailed(false);
+  }, [settings.bannerImage]);
+
+  const [bag, setBag] = useState(() => {
+    try {
+      const saved = localStorage.getItem(BAG_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [products, setProducts] = useState(SAMPLE_PRODUCTS);
+  const [combos, setCombos] = useState(SAMPLE_COMBOS);
+  const [loadingDb, setLoadingDb] = useState(isSupabaseConfigured);
+  const [dbError, setDbError] = useState('');
 
   const isAdminRoute = route === '/admin';
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify(bag));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [bag]);
 
   const navigate = (to) => {
     const target = to === '/admin' ? '/admin' : '/';
@@ -66,18 +102,13 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const [products, setProducts] = useState(SAMPLE_PRODUCTS);
-  const [combos, setCombos] = useState(SAMPLE_COMBOS);
-  const [loadingDb, setLoadingDb] = useState(isSupabaseConfigured);
-  const [dbError, setDbError] = useState('');
-
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
   useEffect(() => {
     if (!isAdminRoute) {
-      document.title = `${settings.siteName || 'Evoria'} — Skincare Price List`;
+      document.title = `${settings.siteName || 'Evoria'} — Where Beauty Meets Elegance.`;
     }
   }, [settings.siteName, isAdminRoute]);
 
@@ -116,6 +147,32 @@ export default function App() {
     };
   }, []);
 
+  const handleAddToBag = (entry) => {
+    setBag((prev) => {
+      const existing = prev.find((item) => item.key === entry.key);
+      if (existing) {
+        return prev.map((item) =>
+          item.key === entry.key ? { ...item, qty: item.qty + 1 } : item
+        );
+      }
+      return [...prev, { ...entry, qty: 1 }];
+    });
+  };
+
+  const handleUpdateBagQty = (key, nextQty) => {
+    if (nextQty <= 0) {
+      setBag((prev) => prev.filter((item) => item.key !== key));
+      return;
+    }
+    setBag((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, qty: nextQty } : item))
+    );
+  };
+
+  const handleRemoveFromBag = (key) => {
+    setBag((prev) => prev.filter((item) => item.key !== key));
+  };
+
   const handleSaveSettings = async (nextConfig) => {
     const merged = mergeSettings(nextConfig);
     if (isSupabaseConfigured) {
@@ -153,6 +210,15 @@ export default function App() {
     if (selectedItem?.id === id) setSelectedItem(null);
   };
 
+  const handleReorderProducts = async (reordered) => {
+    setProducts(reordered);
+    if (isSupabaseConfigured) {
+      await updateSupabaseProductOrder(
+        reordered.map((p) => ({ id: p.id, sortOrder: p.sortOrder }))
+      );
+    }
+  };
+
   const handleCreateCombo = async (payload) => {
     if (isSupabaseConfigured) {
       const created = await createSupabaseCombo(payload);
@@ -187,11 +253,22 @@ export default function App() {
     setSelectedItem({ ...combo, isCombo: true });
   };
 
+  const bagCount = useMemo(
+    () => bag.reduce((sum, item) => sum + item.qty, 0),
+    [bag]
+  );
+
+  // Featured offers first, then biggest discount (#8)
   const offerProducts = useMemo(
     () =>
       products
         .filter((p) => getDiscountPercent(p) > 0)
-        .sort((a, b) => getDiscountPercent(b) - getDiscountPercent(a)),
+        .sort((a, b) => {
+          if (Boolean(a.isFeatured) !== Boolean(b.isFeatured)) {
+            return a.isFeatured ? -1 : 1;
+          }
+          return getDiscountPercent(b) - getDiscountPercent(a);
+        }),
     [products]
   );
 
@@ -241,7 +318,13 @@ export default function App() {
     if (sortBy === 'price-desc') {
       return [...list].sort((a, b) => b.priceBDT - a.priceBDT);
     }
-    return list;
+    // Featured sort: featured items first, then manual sortOrder (#8)
+    return [...list].sort((a, b) => {
+      if (Boolean(a.isFeatured) !== Boolean(b.isFeatured)) {
+        return a.isFeatured ? -1 : 1;
+      }
+      return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
+    });
   }, [products, activeCategory, activeBrand, search, sortBy]);
 
   const showHomeSections =
@@ -252,19 +335,47 @@ export default function App() {
       ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-3'
       : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
 
+  const dynamicCategories = useMemo(() => {
+    const base =
+      Array.isArray(settings.categories) && settings.categories.length
+        ? settings.categories
+        : DEFAULT_CATEGORIES;
+    const seen = new Set(base.map((c) => c.toLowerCase()));
+    const extra = [];
+    for (const p of products) {
+      const cat = String(p.category || '').trim();
+      if (cat && !seen.has(cat.toLowerCase())) {
+        seen.add(cat.toLowerCase());
+        extra.push(cat);
+      }
+    }
+    return [...base, ...extra];
+  }, [settings.categories, products]);
+
   const tabs = [
     'All',
     ...(offerProducts.length ? ['Offers'] : []),
     ...(hasNewProducts ? ['New'] : []),
-    ...CATEGORIES.filter((c) => c !== 'All'),
+    ...dynamicCategories,
   ];
 
   const footerMessenger = settings.messengerHandle?.trim()
     ? buildMessengerUrl(settings)
     : '';
   const footerWhatsApp = settings.whatsappNumber
-    ? buildWhatsAppUrl(settings, `Hi ${settings.siteName || 'Evoria'}, I have a question.`)
+    ? buildWhatsAppUrl(
+        settings,
+        `Hi ${settings.siteName || 'Evoria'}, I have a question.`
+      )
     : '';
+
+  const bannerSrc = getOptimizedImageUrl(
+    bannerImgFailed ? BANNER_IMAGE : settings.bannerImage || BANNER_IMAGE,
+    {
+      width: 1600,
+      fit: 'cover',
+    }
+  );
 
   if (isAdminRoute) {
     return (
@@ -280,6 +391,7 @@ export default function App() {
         onCreateProduct={handleCreateProduct}
         onUpdateProduct={handleUpdateProduct}
         onDeleteProduct={handleDeleteProduct}
+        onReorderProducts={handleReorderProducts}
         onCreateCombo={handleCreateCombo}
         onUpdateCombo={handleUpdateCombo}
         onDeleteCombo={handleDeleteCombo}
@@ -301,23 +413,28 @@ export default function App() {
         onSearchChange={setSearch}
         hasCombos={combos.length > 0 && settings.showCombosSection}
         hasOffers={offerProducts.length > 0 && settings.showOffersSection}
+        bagCount={bagCount}
+        onOpenBag={() => setBagOpen(true)}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-12">
         {dbError && (
           <div className="mb-5 text-xs text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900 rounded-lg px-3.5 py-2.5 no-print">
             {dbError}
           </div>
         )}
 
-        {/* Dynamic Banner */}
+        {/* Dynamic Responsive Banner */}
         {showHomeSections && settings.showBanner && (
-          <section className="relative rounded-xl overflow-hidden mb-10 sm:mb-12 min-h-[240px] sm:min-h-[300px] lg:min-h-[340px] flex items-end bg-neutral-900">
-            {settings.bannerImage && (
+          <section className="relative rounded-xl overflow-hidden mb-10 sm:mb-12 aspect-[16/9] sm:aspect-[21/9] min-h-[220px] max-h-[400px] w-full flex items-end bg-neutral-900">
+            {bannerSrc && (
               <img
-                src={settings.bannerImage}
+                src={bannerSrc}
                 alt={settings.bannerTitle || settings.siteName}
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
+                onError={() => {
+                  if (!bannerImgFailed) setBannerImgFailed(true);
+                }}
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-80"
               />
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/10" />
@@ -364,6 +481,7 @@ export default function App() {
             combos={combos}
             currency={currency}
             heading={settings.combosHeading || 'Combo Offers'}
+            imageFit={settings.imageFit}
             onSelect={openCombo}
           />
         )}
@@ -390,14 +508,17 @@ export default function App() {
               <div
                 className={`grid ${gridColsClass} gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8`}
               >
-                {offerProducts.slice(0, settings.productsPerRow === 3 ? 3 : 4).map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    currency={currency}
-                    onSelect={openProduct}
-                  />
-                ))}
+                {offerProducts
+                  .slice(0, settings.productsPerRow === 3 ? 3 : 4)
+                  .map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      currency={currency}
+                      imageFit={settings.imageFit}
+                      onSelect={openProduct}
+                    />
+                  ))}
               </div>
             </section>
           )}
@@ -536,6 +657,7 @@ export default function App() {
                   key={product.id}
                   product={product}
                   currency={currency}
+                  imageFit={settings.imageFit}
                   onSelect={openProduct}
                 />
               ))}
@@ -544,11 +666,40 @@ export default function App() {
             <ProductTable
               products={filteredProducts}
               currency={currency}
+              imageFit={settings.imageFit}
               onSelect={openProduct}
             />
           )}
         </section>
       </main>
+
+      {/* Delivery Info Strip (#4) */}
+      {settings.showDeliveryStrip && (
+        <section className="border-t border-[#e5e0d8] dark:border-neutral-800 bg-[#efece6]/50 dark:bg-[#111111]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-center sm:justify-between gap-x-6 gap-y-2 text-xs text-neutral-700 dark:text-neutral-300">
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 tabular-nums">
+              <span>
+                Inside Dhaka:{' '}
+                <strong className="text-neutral-900 dark:text-white">
+                  {formatMoney(settings.deliveryDhaka, currency)}
+                </strong>
+              </span>
+              <span className="text-neutral-400 hidden sm:inline">·</span>
+              <span>
+                Outside Dhaka:{' '}
+                <strong className="text-neutral-900 dark:text-white">
+                  {formatMoney(settings.deliveryOutside, currency)}
+                </strong>
+              </span>
+            </div>
+            {settings.deliveryNote && (
+              <span className="text-neutral-500 dark:text-neutral-400">
+                {settings.deliveryNote}
+              </span>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Dynamic Footer */}
       <footer className="border-t border-[#e5e0d8] dark:border-neutral-800 py-8">
@@ -652,7 +803,19 @@ export default function App() {
         product={selectedItem}
         currency={currency}
         settings={settings}
+        onAddToBag={handleAddToBag}
         onClose={() => setSelectedItem(null)}
+      />
+
+      <CartDrawer
+        open={bagOpen}
+        items={bag}
+        currency={currency}
+        settings={settings}
+        onClose={() => setBagOpen(false)}
+        onUpdateQty={handleUpdateBagQty}
+        onRemove={handleRemoveFromBag}
+        onClear={() => setBag([])}
       />
     </div>
   );

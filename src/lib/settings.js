@@ -1,4 +1,6 @@
-import { BANNER_IMAGE } from '../data/products';
+import { BANNER_IMAGE, CATEGORIES } from '../data/products';
+
+export const DEFAULT_CATEGORIES = CATEGORIES.filter((c) => c !== 'All');
 
 export const DEFAULT_SITE_SETTINGS = {
   // Header
@@ -26,6 +28,14 @@ export const DEFAULT_SITE_SETTINGS = {
   showBrandFilter: true,
   defaultView: 'grid',
   productsPerRow: 4,
+  imageFit: 'cover',
+  categories: DEFAULT_CATEGORIES,
+
+  // Delivery (#4)
+  showDeliveryStrip: true,
+  deliveryDhaka: 80,
+  deliveryOutside: 130,
+  deliveryNote: 'Cash on Delivery · Authentic Products',
 
   // Footer
   footerBrandText: 'Evoria',
@@ -49,11 +59,34 @@ export const DEFAULT_SITE_SETTINGS = {
 
 export function mergeSettings(raw) {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SITE_SETTINGS };
+  const bannerImg =
+    typeof raw.bannerImage === 'string' && raw.bannerImage.trim()
+      ? raw.bannerImage.trim()
+      : DEFAULT_SITE_SETTINGS.bannerImage;
+
+  const rawCats = Array.isArray(raw.categories)
+    ? raw.categories.map((c) => String(c || '').trim()).filter(Boolean)
+    : DEFAULT_CATEGORIES;
+  const uniqueCats = Array.from(
+    new Map(rawCats.map((c) => [c.toLowerCase(), c])).values()
+  );
+
   return {
     ...DEFAULT_SITE_SETTINGS,
     ...raw,
+    bannerImage: bannerImg,
+    categories: uniqueCats.length ? uniqueCats : DEFAULT_CATEGORIES,
     usdRate: Number(raw.usdRate) > 0 ? Number(raw.usdRate) : DEFAULT_SITE_SETTINGS.usdRate,
     productsPerRow: Number(raw.productsPerRow) === 3 ? 3 : 4,
+    imageFit: raw.imageFit === 'contain' ? 'contain' : 'cover',
+    deliveryDhaka:
+      raw.deliveryDhaka !== undefined && raw.deliveryDhaka !== ''
+        ? Math.max(0, Number(raw.deliveryDhaka) || 0)
+        : DEFAULT_SITE_SETTINGS.deliveryDhaka,
+    deliveryOutside:
+      raw.deliveryOutside !== undefined && raw.deliveryOutside !== ''
+        ? Math.max(0, Number(raw.deliveryOutside) || 0)
+        : DEFAULT_SITE_SETTINGS.deliveryOutside,
   };
 }
 
@@ -112,6 +145,55 @@ export function formatOrderMessage(
   }
 
   return message;
+}
+
+export function formatBagOrderMessage(
+  settings,
+  bagItems,
+  { area = 'dhaka', deliveryBDT = 0, subtotalBDT = 0, totalBDT = 0, formatAmount }
+) {
+  const site = settings?.siteName || 'Evoria';
+  const lines = [`Hi ${site}, I would like to place an order:`, ''];
+
+  bagItems.forEach((item, i) => {
+    const label = item.isCombo
+      ? `Combo: ${item.name}`
+      : `${item.name}${item.volume ? ` (${item.volume})` : ''}`;
+    const lineTotal = formatAmount((Number(item.priceBDT) || 0) * item.qty);
+    lines.push(`${i + 1}. ${label} × ${item.qty} — ${lineTotal}`);
+  });
+
+  lines.push('');
+  lines.push(`Subtotal: ${formatAmount(subtotalBDT)}`);
+  const areaLabel = area === 'outside' ? 'Outside Dhaka' : 'Inside Dhaka';
+  lines.push(`Delivery (${areaLabel}): ${formatAmount(deliveryBDT)}`);
+  lines.push(`Total: ${formatAmount(totalBDT)}`);
+  return lines.join('\n');
+}
+
+export async function copyTextReliable(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export function downloadCatalogCSV(products, combos) {
