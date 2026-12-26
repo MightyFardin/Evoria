@@ -5,9 +5,12 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Gift,
   LayoutDashboard,
   Loader2,
+  Lock,
   MessageCircle,
   Moon,
   Package,
@@ -30,7 +33,7 @@ import {
   getDiscountPercent,
 } from '../data/products';
 import { isCloudinaryConfigured, uploadToCloudinary } from '../lib/cloudinary';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { isSupabaseConfigured, verifyAdminPin } from '../lib/supabase';
 import {
   DEFAULT_SITE_SETTINGS,
   buildMessengerUrl,
@@ -122,6 +125,8 @@ function StatusRow({ label, ok, value, onClick }) {
   );
 }
 
+const ADMIN_SESSION_KEY = 'evoria_admin_unlocked';
+
 export default function AdminPage({
   products,
   combos,
@@ -138,6 +143,18 @@ export default function AdminPage({
   onUpdateCombo,
   onDeleteCombo,
 }) {
+  const [unlocked, setUnlocked] = useState(() => {
+    try {
+      return sessionStorage.getItem(ADMIN_SESSION_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [pinInput, setPinInput] = useState('');
+  const [showPin, setShowPin] = useState(false);
+  const [checkingPin, setCheckingPin] = useState(false);
+  const [pinError, setPinError] = useState('');
+
   const [tab, setTab] = useState('overview');
   const [productSearch, setProductSearch] = useState('');
   const [productFilter, setProductFilter] = useState('all');
@@ -478,6 +495,115 @@ export default function AdminPage({
     ? buildMessengerUrl(draft)
     : '';
 
+  const handleUnlock = async (e) => {
+    e.preventDefault();
+    setPinError('');
+    if (!pinInput.trim()) {
+      setPinError('Enter your admin password.');
+      return;
+    }
+    setCheckingPin(true);
+    try {
+      const ok = await verifyAdminPin(pinInput.trim());
+      if (ok) {
+        try {
+          sessionStorage.setItem(ADMIN_SESSION_KEY, '1');
+        } catch {
+          // ignore storage errors
+        }
+        setUnlocked(true);
+        setPinInput('');
+      } else {
+        setPinError('Incorrect password.');
+      }
+    } catch (err) {
+      setPinError(err.message || 'Could not verify password.');
+    } finally {
+      setCheckingPin(false);
+    }
+  };
+
+  const handleLock = () => {
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    setUnlocked(false);
+    setPinInput('');
+    setPinError('');
+  };
+
+  if (!unlocked) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-[#f7f5f2] dark:bg-[#0c0c0c]">
+        <div className="w-full max-w-sm rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] p-6 sm:p-7">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-neutral-900 dark:text-white leading-none">
+                {settings.siteName || 'Evoria'}
+              </h1>
+              <p className="text-xs text-neutral-500 mt-1">Admin access</p>
+            </div>
+            <div className="w-9 h-9 rounded-lg border border-[#e5e0d8] dark:border-neutral-800 flex items-center justify-center text-neutral-500">
+              <Lock className="w-4 h-4" />
+            </div>
+          </div>
+
+          <form onSubmit={handleUnlock} className="space-y-3">
+            <div className="relative">
+              <input
+                type={showPin ? 'text' : 'password'}
+                value={pinInput}
+                onChange={(e) => {
+                  setPinInput(e.target.value);
+                  if (pinError) setPinError('');
+                }}
+                placeholder="Enter password"
+                autoFocus
+                className="input-field pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPin((s) => !s)}
+                aria-label={showPin ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {pinError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{pinError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={checkingPin}
+              className="btn-primary w-full"
+            >
+              {checkingPin ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Checking...
+                </>
+              ) : (
+                'Unlock'
+              )}
+            </button>
+          </form>
+
+          <button
+            type="button"
+            onClick={onBackToStore}
+            className="mt-5 w-full text-center text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Back to store
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f7f5f2] dark:bg-[#0c0c0c]">
       {/* Dedicated Admin Top Bar */}
@@ -507,6 +633,16 @@ export default function AdminPage({
             className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-[#efece6] dark:hover:bg-neutral-800/70 transition-colors"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLock}
+            aria-label="Lock Admin"
+            className="h-9 px-3 rounded-lg border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-[#bfb6a8] dark:hover:border-neutral-600 text-xs font-semibold text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Lock</span>
           </button>
 
           <button
