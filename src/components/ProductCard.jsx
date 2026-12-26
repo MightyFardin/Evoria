@@ -60,7 +60,12 @@ export default function ProductCard({
       {/* Text */}
       <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 w-full">
         <span className="truncate">{product.brand}</span>
-        <span className="shrink-0 tabular-nums">{product.volume}</span>
+        <span className="shrink-0 tabular-nums">
+          {product.volume}
+          {Array.isArray(product.variants) && product.variants.length > 1
+            ? ` · ${product.variants.length} sizes`
+            : ''}
+        </span>
       </div>
 
       <h3 className="text-[13px] sm:text-sm font-medium text-neutral-900 dark:text-neutral-100 leading-snug mb-1.5 group-hover:underline underline-offset-4 decoration-neutral-400 line-clamp-2 w-full">

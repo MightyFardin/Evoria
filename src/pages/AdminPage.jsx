@@ -347,12 +347,26 @@ export default function AdminPage({
   const startEditProduct = (p) => {
     setTab('products');
     setEditingId(p.id);
+    const mainVol = String(p.volume || '30 ml').trim();
+    const extraVariants = Array.isArray(p.variants)
+      ? p.variants
+          .filter(
+            (v) =>
+              v?.volume &&
+              v.volume.trim().toLowerCase() !== mainVol.toLowerCase()
+          )
+          .map((v) => ({
+            volume: v.volume || '',
+            priceBDT: String(v.priceBDT ?? ''),
+          }))
+      : [];
+
     setForm({
       code: p.code || '',
       brand: p.brand || '',
       name: p.name || '',
       category: p.category || 'Serum',
-      volume: p.volume || '30 ml',
+      volume: mainVol,
       priceBDT: String(p.priceBDT ?? ''),
       comparePriceBDT: p.comparePriceBDT ? String(p.comparePriceBDT) : '',
       status: p.status || 'In Stock',
@@ -361,13 +375,7 @@ export default function AdminPage({
       keyActive: p.keyActive || '',
       description: p.description || '',
       image: p.image || '',
-      variants:
-        Array.isArray(p.variants) && p.variants.length > 1
-          ? p.variants.map((v) => ({
-              volume: v.volume || '',
-              priceBDT: String(v.priceBDT ?? ''),
-            }))
-          : [],
+      variants: extraVariants,
     });
     setError('');
     setNotice('');
@@ -448,13 +456,29 @@ export default function AdminPage({
     const comparePriceBDT =
       compareRaw && compareRaw > priceBDT ? compareRaw : null;
 
-    const cleanedVariants = form.variants
-      .map((v) => ({
-        volume: v.volume.trim(),
-        priceBDT: Number(v.priceBDT),
-        priceUSD: Number((Number(v.priceBDT) / usdRate).toFixed(2)),
-      }))
-      .filter((v) => v.volume && v.priceBDT > 0);
+    const mainVolume = form.volume.trim() || '30 ml';
+    const mainVariant = {
+      volume: mainVolume,
+      priceBDT,
+      priceUSD,
+    };
+
+    const seenVolumes = new Set([mainVolume.toLowerCase()]);
+    const extraVariants = [];
+    for (const v of form.variants) {
+      const vol = String(v.volume || '').trim();
+      const pBDT = Number(v.priceBDT);
+      if (!vol || !pBDT || pBDT <= 0) continue;
+      if (seenVolumes.has(vol.toLowerCase())) continue;
+      seenVolumes.add(vol.toLowerCase());
+      extraVariants.push({
+        volume: vol,
+        priceBDT: pBDT,
+        priceUSD: Number((pBDT / usdRate).toFixed(2)),
+      });
+    }
+
+    const allVariants = [mainVariant, ...extraVariants];
 
     const payload = {
       code:
@@ -463,7 +487,7 @@ export default function AdminPage({
       brand: form.brand.trim(),
       name: form.name.trim(),
       category: form.category,
-      volume: form.volume.trim() || '30 ml',
+      volume: mainVolume,
       priceBDT,
       comparePriceBDT,
       priceUSD,
@@ -478,9 +502,7 @@ export default function AdminPage({
       skinTypes: [],
       description: form.description.trim(),
       image: form.image.trim(),
-      variants: cleanedVariants.length
-        ? cleanedVariants
-        : [{ volume: form.volume.trim() || '30 ml', priceBDT, priceUSD }],
+      variants: allVariants,
     };
 
     setSaving(true);
@@ -1163,7 +1185,7 @@ export default function AdminPage({
                 <div className="space-y-2 pt-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] text-neutral-500">
-                      Extra sizes (optional)
+                      Extra sizes (main “{form.volume || 'size'}” is included automatically)
                     </span>
                     <button
                       type="button"

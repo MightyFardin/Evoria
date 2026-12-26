@@ -61,6 +61,9 @@ export default function ProductTable({
                 </div>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5 truncate">
                   {product.brand} · {product.volume}
+                  {Array.isArray(product.variants) && product.variants.length > 1
+                    ? ` (${product.variants.length} sizes)`
+                    : ''}
                   {isOut ? ' · Sold out' : ''}
                 </p>
               </div>
