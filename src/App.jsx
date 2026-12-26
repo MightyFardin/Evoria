@@ -6,6 +6,7 @@ import ProductCard from './components/ProductCard';
 import ProductTable from './components/ProductTable';
 import ProductModal from './components/ProductModal';
 import CartDrawer from './components/CartDrawer';
+import CustomSelect from './components/CustomSelect';
 import AdminPage from './pages/AdminPage';
 import {
   BANNER_IMAGE,
@@ -31,6 +32,7 @@ import {
   fetchSupabaseCombos,
   fetchSupabaseProducts,
   isSupabaseConfigured,
+  renameSupabaseProductField,
   saveSiteSettings,
   updateSupabaseCombo,
   updateSupabaseProduct,
@@ -219,6 +221,33 @@ export default function App() {
     }
   };
 
+  const handleRenameProductField = async (field, fromValue, toValue) => {
+    const column = field === 'brand' ? 'brand' : 'category';
+    const matching = products.filter(
+      (p) =>
+        String(p[field] || '').trim().toLowerCase() ===
+        String(fromValue || '').trim().toLowerCase()
+    );
+    if (isSupabaseConfigured && matching.length > 0) {
+      const uniqueOriginals = Array.from(
+        new Set(matching.map((p) => p[field]))
+      );
+      await Promise.all(
+        uniqueOriginals.map((orig) =>
+          renameSupabaseProductField(column, orig, toValue)
+        )
+      );
+    }
+    setProducts((prev) =>
+      prev.map((p) =>
+        String(p[field] || '').trim().toLowerCase() ===
+        String(fromValue || '').trim().toLowerCase()
+          ? { ...p, [field]: toValue }
+          : p
+      )
+    );
+  };
+
   const handleCreateCombo = async (payload) => {
     if (isSupabaseConfigured) {
       const created = await createSupabaseCombo(payload);
@@ -392,6 +421,7 @@ export default function App() {
         onUpdateProduct={handleUpdateProduct}
         onDeleteProduct={handleDeleteProduct}
         onReorderProducts={handleReorderProducts}
+        onRenameProductField={handleRenameProductField}
         onCreateCombo={handleCreateCombo}
         onUpdateCombo={handleUpdateCombo}
         onDeleteCombo={handleDeleteCombo}
@@ -547,22 +577,18 @@ export default function App() {
             </div>
 
             <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
-              <select
+              <CustomSelect
+                variant="ghost"
+                align="right"
+                ariaLabel="Sort"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                aria-label="Sort"
-                className="bg-transparent text-xs font-medium text-neutral-600 dark:text-neutral-300 focus:outline-none cursor-pointer"
-              >
-                <option value="featured" className="bg-[#fcfbf9] dark:bg-[#141414]">
-                  Featured
-                </option>
-                <option value="price-asc" className="bg-[#fcfbf9] dark:bg-[#141414]">
-                  Price: Low to High
-                </option>
-                <option value="price-desc" className="bg-[#fcfbf9] dark:bg-[#141414]">
-                  Price: High to Low
-                </option>
-              </select>
+                onChange={setSortBy}
+                options={[
+                  { value: 'featured', label: 'Featured' },
+                  { value: 'price-asc', label: 'Price: Low to High' },
+                  { value: 'price-desc', label: 'Price: High to Low' },
+                ]}
+              />
 
               <div className="flex items-center gap-1 border-l border-[#e5e0d8] dark:border-neutral-800 pl-3">
                 <button

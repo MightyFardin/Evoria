@@ -30,6 +30,7 @@ export const DEFAULT_SITE_SETTINGS = {
   productsPerRow: 4,
   imageFit: 'cover',
   categories: DEFAULT_CATEGORIES,
+  brands: [],
 
   // Delivery (#4)
   showDeliveryStrip: true,
@@ -71,11 +72,19 @@ export function mergeSettings(raw) {
     new Map(rawCats.map((c) => [c.toLowerCase(), c])).values()
   );
 
+  const rawBrands = Array.isArray(raw.brands)
+    ? raw.brands.map((b) => String(b || '').trim()).filter(Boolean)
+    : [];
+  const uniqueBrands = Array.from(
+    new Map(rawBrands.map((b) => [b.toLowerCase(), b])).values()
+  );
+
   return {
     ...DEFAULT_SITE_SETTINGS,
     ...raw,
     bannerImage: bannerImg,
     categories: uniqueCats.length ? uniqueCats : DEFAULT_CATEGORIES,
+    brands: uniqueBrands,
     usdRate: Number(raw.usdRate) > 0 ? Number(raw.usdRate) : DEFAULT_SITE_SETTINGS.usdRate,
     productsPerRow: Number(raw.productsPerRow) === 3 ? 3 : 4,
     imageFit: raw.imageFit === 'contain' ? 'contain' : 'cover',

@@ -266,3 +266,33 @@ export async function verifyAdminPin(pin) {
   if (error) throw error;
   return Boolean(data);
 }
+
+export async function renameSupabaseProductField(column, fromValue, toValue) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { error } = await supabase
+    .from('products')
+    .update({ [column]: toValue })
+    .eq(column, fromValue);
+  if (error) throw error;
+}
+
+export async function signInSupabaseAdmin(email, password) {
+  if (!supabase) throw new Error('Supabase is not configured');
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: String(email || '').trim(),
+    password: String(password || ''),
+  });
+  if (error) throw error;
+  return data.session;
+}
+
+export async function signOutSupabaseAdmin() {
+  if (!supabase) return;
+  await supabase.auth.signOut();
+}
+
+export async function getSupabaseAdminSession() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data?.session || null;
+}
