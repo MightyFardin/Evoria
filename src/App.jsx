@@ -40,6 +40,7 @@ import {
 } from './lib/supabase';
 
 const BAG_STORAGE_KEY = 'evoria_bag_v1';
+const THEME_STORAGE_KEY = 'evoria_theme_v1';
 
 function getNormalizedPath() {
   const path = window.location.pathname.replace(/\/+$/, '');
@@ -49,7 +50,16 @@ function getNormalizedPath() {
 export default function App() {
   const [route, setRoute] = useState(getNormalizedPath);
   const [settings, setSettings] = useState(DEFAULT_SITE_SETTINGS);
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light') return false;
+      if (saved === 'dark') return true;
+    } catch {
+      // ignore storage errors
+    }
+    return true;
+  });
   const [currency, setCurrency] = useState('BDT');
   const [viewMode, setViewMode] = useState('grid');
   const [search, setSearch] = useState('');
@@ -131,7 +141,15 @@ export default function App() {
         if (remoteSettings) {
           const merged = mergeSettings(remoteSettings);
           setSettings(merged);
-          setDarkMode(merged.defaultTheme !== 'light');
+          let savedTheme = null;
+          try {
+            savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+          if (savedTheme !== 'light' && savedTheme !== 'dark') {
+            setDarkMode(merged.defaultTheme !== 'light');
+          }
           setCurrency(merged.defaultCurrency === 'USD' ? 'USD' : 'BDT');
           setViewMode(merged.defaultView === 'list' ? 'list' : 'grid');
         }
@@ -175,15 +193,43 @@ export default function App() {
     setBag((prev) => prev.filter((item) => item.key !== key));
   };
 
+  const handleToggleTheme = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const handleSaveSettings = async (nextConfig) => {
     const merged = mergeSettings(nextConfig);
+    const defaultThemeChanged = merged.defaultTheme !== settings.defaultTheme;
+    const defaultCurrencyChanged =
+      merged.defaultCurrency !== settings.defaultCurrency;
+    const defaultViewChanged = merged.defaultView !== settings.defaultView;
     if (isSupabaseConfigured) {
       await saveSiteSettings(merged);
     }
     setSettings(merged);
-    setDarkMode(merged.defaultTheme !== 'light');
-    setCurrency(merged.defaultCurrency === 'USD' ? 'USD' : 'BDT');
-    setViewMode(merged.defaultView === 'list' ? 'list' : 'grid');
+    if (defaultThemeChanged) {
+      const nextDark = merged.defaultTheme !== 'light';
+      setDarkMode(nextDark);
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, nextDark ? 'dark' : 'light');
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (defaultCurrencyChanged) {
+      setCurrency(merged.defaultCurrency === 'USD' ? 'USD' : 'BDT');
+    }
+    if (defaultViewChanged) {
+      setViewMode(merged.defaultView === 'list' ? 'list' : 'grid');
+    }
   };
 
   const handleCreateProduct = async (payload) => {
@@ -413,7 +459,7 @@ export default function App() {
         combos={combos}
         currency={currency}
         darkMode={darkMode}
-        onToggleTheme={() => setDarkMode((d) => !d)}
+        onToggleTheme={handleToggleTheme}
         settings={settings}
         onBackToStore={() => navigate('/')}
         onSaveSettings={handleSaveSettings}
@@ -434,7 +480,7 @@ export default function App() {
       <Header
         settings={settings}
         darkMode={darkMode}
-        onToggleTheme={() => setDarkMode((d) => !d)}
+        onToggleTheme={handleToggleTheme}
         currency={currency}
         onToggleCurrency={() =>
           setCurrency((c) => (c === 'BDT' ? 'USD' : 'BDT'))
