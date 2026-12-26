@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-[#f7f5f2] text-neutral-900 dark:bg-[#0c0c0c] dark:text-neutral-100 antialiased selection:bg-[#e5e0d8] dark:selection:bg-neutral-800 transition-colors duration-200;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-white text-white dark:text-neutral-900 text-sm font-medium py-2.5 px-5 rounded-lg transition-colors duration-150 inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply bg-[#fcfbf9] hover:bg-[#efece6] dark:bg-[#141414] dark:hover:bg-[#1c1c1c] text-neutral-900 dark:text-neutral-100 text-sm font-medium py-2.5 px-4 rounded-lg transition-colors duration-150 border border-[#e5e0d8] dark:border-neutral-800 inline-flex items-center justify-center gap-2;
+  }
+
+  .input-field {
+    @apply w-full bg-[#fcfbf9] dark:bg-[#141414] border border-[#e5e0d8] dark:border-neutral-800 rounded-lg px-3.5 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-500 dark:focus:border-neutral-500 transition-colors;
+  }
+}
+
+@keyframes modalFade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-modal-pop {
+  animation: modalFade 0.18s ease-out forwards;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-[#d8d1c7] dark:bg-neutral-800 rounded-full;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+}

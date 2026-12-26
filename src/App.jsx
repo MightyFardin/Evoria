@@ -1,0 +1,659 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { LayoutGrid, List } from 'lucide-react';
+import Header from './components/Header';
+import ComboSection from './components/ComboSection';
+import ProductCard from './components/ProductCard';
+import ProductTable from './components/ProductTable';
+import ProductModal from './components/ProductModal';
+import AdminPage from './pages/AdminPage';
+import {
+  CATEGORIES,
+  COMBOS as SAMPLE_COMBOS,
+  PRODUCTS as SAMPLE_PRODUCTS,
+  getDiscountPercent,
+} from './data/products';
+import {
+  DEFAULT_SITE_SETTINGS,
+  buildMessengerUrl,
+  buildWhatsAppUrl,
+  mergeSettings,
+} from './lib/settings';
+import {
+  createSupabaseCombo,
+  createSupabaseProduct,
+  deleteSupabaseCombo,
+  deleteSupabaseProduct,
+  fetchSiteSettings,
+  fetchSupabaseCombos,
+  fetchSupabaseProducts,
+  isSupabaseConfigured,
+  saveSiteSettings,
+  updateSupabaseCombo,
+  updateSupabaseProduct,
+} from './lib/supabase';
+
+function getNormalizedPath() {
+  const path = window.location.pathname.replace(/\/+$/, '');
+  return path === '' ? '/' : path;
+}
+
+export default function App() {
+  const [route, setRoute] = useState(getNormalizedPath);
+  const [settings, setSettings] = useState(DEFAULT_SITE_SETTINGS);
+  const [darkMode, setDarkMode] = useState(true);
+  const [currency, setCurrency] = useState('BDT');
+  const [viewMode, setViewMode] = useState('grid');
+  const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState('All');
+  const [activeBrand, setActiveBrand] = useState('All');
+  const [sortBy, setSortBy] = useState('featured');
+  const [selectedItem, setSelectedItem] = useState(null);
+
+  const isAdminRoute = route === '/admin';
+
+  const navigate = (to) => {
+    const target = to === '/admin' ? '/admin' : '/';
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+    setRoute(target);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  useEffect(() => {
+    const onPop = () => setRoute(getNormalizedPath());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const [products, setProducts] = useState(SAMPLE_PRODUCTS);
+  const [combos, setCombos] = useState(SAMPLE_COMBOS);
+  const [loadingDb, setLoadingDb] = useState(isSupabaseConfigured);
+  const [dbError, setDbError] = useState('');
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!isAdminRoute) {
+      document.title = `${settings.siteName || 'Evoria'} — Skincare Price List`;
+    }
+  }, [settings.siteName, isAdminRoute]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+    setLoadingDb(true);
+
+    Promise.all([
+      fetchSupabaseProducts(),
+      fetchSupabaseCombos().catch(() => []),
+      fetchSiteSettings().catch(() => null),
+    ])
+      .then(([productRows, comboRows, remoteSettings]) => {
+        if (cancelled) return;
+        if (productRows.length > 0) setProducts(productRows);
+        if (comboRows.length > 0) setCombos(comboRows);
+        if (remoteSettings) {
+          const merged = mergeSettings(remoteSettings);
+          setSettings(merged);
+          setDarkMode(merged.defaultTheme !== 'light');
+          setCurrency(merged.defaultCurrency === 'USD' ? 'USD' : 'BDT');
+          setViewMode(merged.defaultView === 'list' ? 'list' : 'grid');
+        }
+        setDbError('');
+      })
+      .catch((err) => {
+        if (!cancelled) setDbError(err.message || 'Could not load catalog');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDb(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSaveSettings = async (nextConfig) => {
+    const merged = mergeSettings(nextConfig);
+    if (isSupabaseConfigured) {
+      await saveSiteSettings(merged);
+    }
+    setSettings(merged);
+    setDarkMode(merged.defaultTheme !== 'light');
+    setCurrency(merged.defaultCurrency === 'USD' ? 'USD' : 'BDT');
+    setViewMode(merged.defaultView === 'list' ? 'list' : 'grid');
+  };
+
+  const handleCreateProduct = async (payload) => {
+    if (isSupabaseConfigured) {
+      const created = await createSupabaseProduct(payload);
+      setProducts((prev) => [created, ...prev]);
+    } else {
+      setProducts((prev) => [{ ...payload, id: `local-${Date.now()}` }, ...prev]);
+    }
+  };
+
+  const handleUpdateProduct = async (id, payload) => {
+    if (isSupabaseConfigured) {
+      const updated = await updateSupabaseProduct(id, payload);
+      setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    } else {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === id ? { ...payload, id } : p))
+      );
+    }
+  };
+
+  const handleDeleteProduct = async (id) => {
+    if (isSupabaseConfigured) await deleteSupabaseProduct(id);
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+    if (selectedItem?.id === id) setSelectedItem(null);
+  };
+
+  const handleCreateCombo = async (payload) => {
+    if (isSupabaseConfigured) {
+      const created = await createSupabaseCombo(payload);
+      setCombos((prev) => [created, ...prev]);
+    } else {
+      setCombos((prev) => [{ ...payload, id: `combo-${Date.now()}` }, ...prev]);
+    }
+  };
+
+  const handleUpdateCombo = async (id, payload) => {
+    if (isSupabaseConfigured) {
+      const updated = await updateSupabaseCombo(id, payload);
+      setCombos((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    } else {
+      setCombos((prev) =>
+        prev.map((c) => (c.id === id ? { ...payload, id } : c))
+      );
+    }
+  };
+
+  const handleDeleteCombo = async (id) => {
+    if (isSupabaseConfigured) await deleteSupabaseCombo(id);
+    setCombos((prev) => prev.filter((c) => c.id !== id));
+    if (selectedItem?.id === id) setSelectedItem(null);
+  };
+
+  const openProduct = (product) => {
+    setSelectedItem({ ...product, isCombo: false });
+  };
+
+  const openCombo = (combo) => {
+    setSelectedItem({ ...combo, isCombo: true });
+  };
+
+  const offerProducts = useMemo(
+    () =>
+      products
+        .filter((p) => getDiscountPercent(p) > 0)
+        .sort((a, b) => getDiscountPercent(b) - getDiscountPercent(a)),
+    [products]
+  );
+
+  const hasNewProducts = useMemo(
+    () => products.some((p) => p.isNew),
+    [products]
+  );
+
+  const brands = useMemo(() => {
+    const names = Array.from(
+      new Set(products.map((p) => p.brand).filter(Boolean))
+    );
+    return ['All', ...names.sort((a, b) => a.localeCompare(b))];
+  }, [products]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+
+    const list = products.filter((p) => {
+      if (activeCategory === 'Offers' && getDiscountPercent(p) === 0) {
+        return false;
+      }
+      if (activeCategory === 'New' && !p.isNew) {
+        return false;
+      }
+      if (
+        activeCategory !== 'All' &&
+        activeCategory !== 'Offers' &&
+        activeCategory !== 'New' &&
+        p.category !== activeCategory
+      ) {
+        return false;
+      }
+      if (activeBrand !== 'All' && p.brand !== activeBrand) {
+        return false;
+      }
+      if (q) {
+        const hay = `${p.name} ${p.brand} ${p.category}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'price-asc') {
+      return [...list].sort((a, b) => a.priceBDT - b.priceBDT);
+    }
+    if (sortBy === 'price-desc') {
+      return [...list].sort((a, b) => b.priceBDT - a.priceBDT);
+    }
+    return list;
+  }, [products, activeCategory, activeBrand, search, sortBy]);
+
+  const showHomeSections =
+    !search.trim() && activeCategory === 'All' && activeBrand === 'All';
+
+  const gridColsClass =
+    settings.productsPerRow === 3
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-3'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
+
+  const tabs = [
+    'All',
+    ...(offerProducts.length ? ['Offers'] : []),
+    ...(hasNewProducts ? ['New'] : []),
+    ...CATEGORIES.filter((c) => c !== 'All'),
+  ];
+
+  const footerMessenger = settings.messengerHandle?.trim()
+    ? buildMessengerUrl(settings)
+    : '';
+  const footerWhatsApp = settings.whatsappNumber
+    ? buildWhatsAppUrl(settings, `Hi ${settings.siteName || 'Evoria'}, I have a question.`)
+    : '';
+
+  if (isAdminRoute) {
+    return (
+      <AdminPage
+        products={products}
+        combos={combos}
+        currency={currency}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        settings={settings}
+        onBackToStore={() => navigate('/')}
+        onSaveSettings={handleSaveSettings}
+        onCreateProduct={handleCreateProduct}
+        onUpdateProduct={handleUpdateProduct}
+        onDeleteProduct={handleDeleteProduct}
+        onCreateCombo={handleCreateCombo}
+        onUpdateCombo={handleUpdateCombo}
+        onDeleteCombo={handleDeleteCombo}
+      />
+    );
+  }
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col">
+      <Header
+        settings={settings}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        currency={currency}
+        onToggleCurrency={() =>
+          setCurrency((c) => (c === 'BDT' ? 'USD' : 'BDT'))
+        }
+        search={search}
+        onSearchChange={setSearch}
+        hasCombos={combos.length > 0 && settings.showCombosSection}
+        hasOffers={offerProducts.length > 0 && settings.showOffersSection}
+      />
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-16">
+        {dbError && (
+          <div className="mb-5 text-xs text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-900 rounded-lg px-3.5 py-2.5 no-print">
+            {dbError}
+          </div>
+        )}
+
+        {/* Dynamic Banner */}
+        {showHomeSections && settings.showBanner && (
+          <section className="relative rounded-xl overflow-hidden mb-10 sm:mb-12 min-h-[240px] sm:min-h-[300px] lg:min-h-[340px] flex items-end bg-neutral-900">
+            {settings.bannerImage && (
+              <img
+                src={settings.bannerImage}
+                alt={settings.bannerTitle || settings.siteName}
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-75"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/35 to-black/10" />
+
+            <div className="relative z-10 w-full p-5 sm:p-8 lg:p-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight text-white leading-none">
+                  {settings.bannerTitle || settings.siteName || 'Evoria'}
+                </h1>
+                {settings.bannerSubtitle && (
+                  <p className="text-sm sm:text-base text-neutral-200 mt-2">
+                    {settings.bannerSubtitle}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 no-print shrink-0">
+                {combos.length > 0 &&
+                  settings.showCombosSection &&
+                  settings.bannerCtaPrimary && (
+                    <a
+                      href="#combos"
+                      className="px-4 py-2 rounded-lg bg-white text-neutral-900 hover:bg-neutral-100 text-xs sm:text-sm font-semibold transition-colors"
+                    >
+                      {settings.bannerCtaPrimary}
+                    </a>
+                  )}
+                {settings.bannerCtaSecondary && (
+                  <a
+                    href="#products"
+                    className="px-4 py-2 rounded-lg border border-white/50 text-white hover:bg-white/10 text-xs sm:text-sm font-medium transition-colors"
+                  >
+                    {settings.bannerCtaSecondary}
+                  </a>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Combo Offers */}
+        {showHomeSections && settings.showCombosSection && !loadingDb && (
+          <ComboSection
+            combos={combos}
+            currency={currency}
+            heading={settings.combosHeading || 'Combo Offers'}
+            onSelect={openCombo}
+          />
+        )}
+
+        {/* Current Offers */}
+        {showHomeSections &&
+          settings.showOffersSection &&
+          !loadingDb &&
+          offerProducts.length > 0 && (
+            <section id="offers" className="mb-12 sm:mb-14 scroll-mt-20">
+              <div className="flex items-baseline justify-between mb-4">
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
+                  {settings.offersHeading || 'Current Offers'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory('Offers')}
+                  className="text-xs font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-white underline underline-offset-4 no-print"
+                >
+                  View all ({offerProducts.length})
+                </button>
+              </div>
+
+              <div
+                className={`grid ${gridColsClass} gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8`}
+              >
+                {offerProducts.slice(0, settings.productsPerRow === 3 ? 3 : 4).map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    currency={currency}
+                    onSelect={openProduct}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+        {/* Products Catalog */}
+        <section id="products" className="scroll-mt-20">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 border-b border-[#e5e0d8] dark:border-neutral-800 pb-3 mb-4 no-print">
+            <div className="flex items-center gap-4 sm:gap-5 overflow-x-auto scrollbar-none -mb-px md:-mb-[13px] pb-2 md:pb-0">
+              {tabs.map((tab) => {
+                const active = activeCategory === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setActiveCategory(tab)}
+                    className={`shrink-0 pb-2 md:pb-3 text-sm border-b-2 transition-colors ${
+                      active
+                        ? 'font-semibold text-neutral-900 dark:text-white border-neutral-900 dark:border-white'
+                        : 'text-neutral-500 dark:text-neutral-400 border-transparent hover:text-neutral-900 dark:hover:text-neutral-200'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                aria-label="Sort"
+                className="bg-transparent text-xs font-medium text-neutral-600 dark:text-neutral-300 focus:outline-none cursor-pointer"
+              >
+                <option value="featured" className="bg-[#fcfbf9] dark:bg-[#141414]">
+                  Featured
+                </option>
+                <option value="price-asc" className="bg-[#fcfbf9] dark:bg-[#141414]">
+                  Price: Low to High
+                </option>
+                <option value="price-desc" className="bg-[#fcfbf9] dark:bg-[#141414]">
+                  Price: High to Low
+                </option>
+              </select>
+
+              <div className="flex items-center gap-1 border-l border-[#e5e0d8] dark:border-neutral-800 pl-3">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-label="Grid view"
+                  className={`p-1 rounded transition-colors ${
+                    viewMode === 'grid'
+                      ? 'text-neutral-900 dark:text-white'
+                      : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-label="Price list view"
+                  className={`p-1 rounded transition-colors ${
+                    viewMode === 'list'
+                      ? 'text-neutral-900 dark:text-white'
+                      : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                  }`}
+                >
+                  <List className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {settings.showBrandFilter && brands.length > 2 && (
+            <div className="flex items-center gap-2 overflow-x-auto scrollbar-none mb-6 sm:mb-7 no-print">
+              <span className="text-[11px] text-neutral-400 shrink-0 mr-1">
+                Brands
+              </span>
+              {brands.map((brand) => {
+                const active = activeBrand === brand;
+                return (
+                  <button
+                    key={brand}
+                    type="button"
+                    onClick={() => setActiveBrand(brand)}
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-xs border transition-colors ${
+                      active
+                        ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900 dark:border-white font-medium'
+                        : 'bg-[#fcfbf9] dark:bg-[#141414] text-neutral-600 dark:text-neutral-400 border-[#e5e0d8] dark:border-neutral-800 hover:border-[#bfb6a8] dark:hover:border-neutral-600'
+                    }`}
+                  >
+                    {brand}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {loadingDb ? (
+            <div
+              className={`grid ${gridColsClass} gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8`}
+            >
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i}>
+                  <div className="aspect-[4/5] rounded-lg bg-[#efece6] dark:bg-neutral-800/60 mb-3 animate-pulse" />
+                  <div className="h-3 w-1/3 rounded bg-[#efece6] dark:bg-neutral-800/60 mb-2" />
+                  <div className="h-3.5 w-3/4 rounded bg-[#efece6] dark:bg-neutral-800/60 mb-2" />
+                  <div className="h-3.5 w-1/4 rounded bg-[#efece6] dark:bg-neutral-800/60" />
+                </div>
+              ))}
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="py-16 text-center">
+              <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-3">
+                No products found.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setActiveCategory('All');
+                  setActiveBrand('All');
+                }}
+                className="text-xs font-semibold text-neutral-900 dark:text-white underline underline-offset-4"
+              >
+                Show all products
+              </button>
+            </div>
+          ) : viewMode === 'grid' ? (
+            <div
+              className={`grid ${gridColsClass} gap-x-3 gap-y-6 sm:gap-x-5 sm:gap-y-8`}
+            >
+              {filteredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  currency={currency}
+                  onSelect={openProduct}
+                />
+              ))}
+            </div>
+          ) : (
+            <ProductTable
+              products={filteredProducts}
+              currency={currency}
+              onSelect={openProduct}
+            />
+          )}
+        </section>
+      </main>
+
+      {/* Dynamic Footer */}
+      <footer className="border-t border-[#e5e0d8] dark:border-neutral-800 py-8">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+          <div className="space-y-1">
+            <p className="font-bold text-neutral-900 dark:text-white text-sm">
+              {settings.footerBrandText || settings.siteName || 'Evoria'}
+            </p>
+            {(settings.footerNote || settings.footerAddress) && (
+              <p>
+                {[settings.footerNote, settings.footerAddress]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
+            {(settings.phoneDisplay || settings.email) && (
+              <p>
+                {[settings.phoneDisplay, settings.email]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            {footerWhatsApp && (
+              <a
+                href={footerWhatsApp}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                WhatsApp
+              </a>
+            )}
+            {footerMessenger && (
+              <a
+                href={footerMessenger}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                Messenger
+              </a>
+            )}
+            {settings.facebookUrl && (
+              <a
+                href={settings.facebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                Facebook
+              </a>
+            )}
+            {settings.instagramUrl && (
+              <a
+                href={settings.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                Instagram
+              </a>
+            )}
+            {settings.tiktokUrl && (
+              <a
+                href={settings.tiktokUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                TikTok
+              </a>
+            )}
+            {settings.youtubeUrl && (
+              <a
+                href={settings.youtubeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                YouTube
+              </a>
+            )}
+            {settings.showPrintButton && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="hover:text-neutral-900 dark:hover:text-white transition-colors no-print"
+              >
+                Print price list
+              </button>
+            )}
+            <span>{settings.footerCopyright || '© 2026 Evoria'}</span>
+          </div>
+        </div>
+      </footer>
+
+      <ProductModal
+        product={selectedItem}
+        currency={currency}
+        settings={settings}
+        onClose={() => setSelectedItem(null)}
+      />
+    </div>
+  );
+}

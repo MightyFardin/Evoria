@@ -1,0 +1,1902 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Copy,
+  Download,
+  ExternalLink,
+  Gift,
+  LayoutDashboard,
+  Loader2,
+  MessageCircle,
+  Moon,
+  Package,
+  Palette,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Sun,
+  Trash2,
+  Upload,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  CATEGORIES,
+  formatMoney,
+  formatPrice,
+  getDiscountPercent,
+} from '../data/products';
+import { isCloudinaryConfigured, uploadToCloudinary } from '../lib/cloudinary';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  DEFAULT_SITE_SETTINGS,
+  buildMessengerUrl,
+  buildWhatsAppUrl,
+  downloadCatalogCSV,
+  downloadCatalogJSON,
+} from '../lib/settings';
+
+const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c !== 'All');
+
+const NAV_TABS = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'products', label: 'Products', icon: Package },
+  { id: 'combos', label: 'Combos', icon: Gift },
+  { id: 'contact', label: 'Contact', icon: MessageCircle },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'tools', label: 'Tools', icon: Wrench },
+];
+
+const EMPTY_PRODUCT = {
+  code: '',
+  brand: '',
+  name: '',
+  category: 'Serum',
+  volume: '30 ml',
+  priceBDT: '',
+  comparePriceBDT: '',
+  status: 'In Stock',
+  isNew: false,
+  keyActive: '',
+  description: '',
+  image: '',
+  variants: [],
+};
+
+const EMPTY_COMBO = {
+  name: '',
+  tag: '',
+  itemsText: '',
+  priceBDT: '',
+  comparePriceBDT: '',
+  description: '',
+  image: '',
+  inStock: true,
+};
+
+function ToggleRow({ label, hint, checked, onChange }) {
+  return (
+    <label className="flex items-center justify-between gap-4 py-2 cursor-pointer">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+          {label}
+        </p>
+        {hint && (
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {hint}
+          </p>
+        )}
+      </div>
+      <input
+        type="checkbox"
+        checked={Boolean(checked)}
+        onChange={(e) => onChange(e.target.checked)}
+        className="w-4 h-4 accent-neutral-900 dark:accent-white shrink-0 cursor-pointer"
+      />
+    </label>
+  );
+}
+
+function StatusRow({ label, ok, value, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-lg border-b border-[#e5e0d8] dark:border-neutral-800 last:border-b-0 text-sm hover:bg-[#efece6]/60 dark:hover:bg-neutral-800/60 transition-colors text-left"
+    >
+      <span className="text-neutral-600 dark:text-neutral-400">{label}</span>
+      <span
+        className={`text-xs font-semibold inline-flex items-center gap-1 ${
+          ok
+            ? 'text-emerald-600 dark:text-emerald-400'
+            : 'text-amber-600 dark:text-amber-400'
+        }`}
+      >
+        {value}
+        <ArrowUpRight className="w-3 h-3 opacity-60" />
+      </span>
+    </button>
+  );
+}
+
+export default function AdminPage({
+  products,
+  combos,
+  currency,
+  darkMode,
+  onToggleTheme,
+  settings,
+  onBackToStore,
+  onSaveSettings,
+  onCreateProduct,
+  onUpdateProduct,
+  onDeleteProduct,
+  onCreateCombo,
+  onUpdateCombo,
+  onDeleteCombo,
+}) {
+  const [tab, setTab] = useState('overview');
+  const [productSearch, setProductSearch] = useState('');
+  const [productFilter, setProductFilter] = useState('all');
+  const [form, setForm] = useState(EMPTY_PRODUCT);
+  const [comboForm, setComboForm] = useState(EMPTY_COMBO);
+  const [draft, setDraft] = useState(settings);
+  const [editingId, setEditingId] = useState(null);
+  const [uploading, setUploading] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    document.title = `${settings.siteName || 'Evoria'} — Admin`;
+  }, [settings.siteName]);
+
+  const stats = useMemo(() => {
+    const offers = products.filter((p) => getDiscountPercent(p) > 0).length;
+    const newCount = products.filter((p) => p.isNew).length;
+    const lowStock = products.filter((p) => p.status === 'Low Stock').length;
+    const soldOut = products.filter((p) => p.status === 'Out of Stock').length;
+    const avg = products.length
+      ? Math.round(
+          products.reduce((sum, p) => sum + (Number(p.priceBDT) || 0), 0) /
+            products.length
+        )
+      : 0;
+    return { offers, newCount, lowStock, soldOut, avg };
+  }, [products]);
+
+  const filteredList = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    const list = products.filter((p) => {
+      if (productFilter === 'offers' && getDiscountPercent(p) === 0) return false;
+      if (productFilter === 'new' && !p.isNew) return false;
+      if (
+        productFilter === 'stock' &&
+        p.status !== 'Low Stock' &&
+        p.status !== 'Out of Stock'
+      ) {
+        return false;
+      }
+      if (q) {
+        return `${p.name} ${p.brand} ${p.category} ${p.code}`
+          .toLowerCase()
+          .includes(q);
+      }
+      return true;
+    });
+    if (productFilter === 'price') {
+      return [...list].sort(
+        (a, b) => (Number(b.priceBDT) || 0) - (Number(a.priceBDT) || 0)
+      );
+    }
+    return list;
+  }, [products, productSearch, productFilter]);
+
+  const usdRate = Number(draft.usdRate) > 0 ? Number(draft.usdRate) : 120;
+
+  const switchTab = (next, filter = 'all') => {
+    setTab(next);
+    if (next === 'products') setProductFilter(filter);
+    setEditingId(null);
+    setError('');
+    setNotice('');
+  };
+
+  const handleUpload = async (e, target) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setNotice('');
+    setUploading(target);
+    try {
+      const { url } = await uploadToCloudinary(file);
+      if (target === 'product') setForm((prev) => ({ ...prev, image: url }));
+      else if (target === 'combo')
+        setComboForm((prev) => ({ ...prev, image: url }));
+      else if (target === 'banner')
+        setDraft((prev) => ({ ...prev, bannerImage: url }));
+      setNotice('Image uploaded to Cloudinary.');
+    } catch (err) {
+      setError(err.message || 'Upload failed');
+    } finally {
+      setUploading('');
+      e.target.value = '';
+    }
+  };
+
+  const resetProductForm = () => {
+    setForm(EMPTY_PRODUCT);
+    setEditingId(null);
+    setError('');
+  };
+
+  const startEditProduct = (p) => {
+    setTab('products');
+    setEditingId(p.id);
+    setForm({
+      code: p.code || '',
+      brand: p.brand || '',
+      name: p.name || '',
+      category: p.category || 'Serum',
+      volume: p.volume || '30 ml',
+      priceBDT: String(p.priceBDT ?? ''),
+      comparePriceBDT: p.comparePriceBDT ? String(p.comparePriceBDT) : '',
+      status: p.status || 'In Stock',
+      isNew: Boolean(p.isNew),
+      keyActive: p.keyActive || '',
+      description: p.description || '',
+      image: p.image || '',
+      variants:
+        Array.isArray(p.variants) && p.variants.length > 1
+          ? p.variants.map((v) => ({
+              volume: v.volume || '',
+              priceBDT: String(v.priceBDT ?? ''),
+            }))
+          : [],
+    });
+    setError('');
+    setNotice('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const duplicateProduct = async (p) => {
+    setError('');
+    setNotice('');
+    try {
+      await onCreateProduct({
+        ...p,
+        code: `${p.code || 'EV'}-COPY`,
+        name: `${p.name} (Copy)`,
+      });
+      setNotice(`Duplicated "${p.name}".`);
+    } catch (err) {
+      setError(err.message || 'Could not duplicate product');
+    }
+  };
+
+  const cycleStock = async (p) => {
+    const nextStatus =
+      p.status === 'In Stock'
+        ? 'Low Stock'
+        : p.status === 'Low Stock'
+        ? 'Out of Stock'
+        : 'In Stock';
+    try {
+      await onUpdateProduct(p.id, { ...p, status: nextStatus });
+      setNotice(`"${p.name}" → ${nextStatus}`);
+    } catch (err) {
+      setError(err.message || 'Could not update stock');
+    }
+  };
+
+  const submitProduct = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+
+    if (!form.name.trim() || !form.brand.trim() || !form.priceBDT) {
+      setError('Name, brand, and price are required.');
+      return;
+    }
+
+    const priceBDT = Number(form.priceBDT);
+    const priceUSD = Number((priceBDT / usdRate).toFixed(2));
+    const compareRaw = form.comparePriceBDT ? Number(form.comparePriceBDT) : null;
+    const comparePriceBDT =
+      compareRaw && compareRaw > priceBDT ? compareRaw : null;
+
+    const cleanedVariants = form.variants
+      .map((v) => ({
+        volume: v.volume.trim(),
+        priceBDT: Number(v.priceBDT),
+        priceUSD: Number((Number(v.priceBDT) / usdRate).toFixed(2)),
+      }))
+      .filter((v) => v.volume && v.priceBDT > 0);
+
+    const payload = {
+      code:
+        form.code.trim() ||
+        `EV-${String(products.length + 1).padStart(3, '0')}`,
+      brand: form.brand.trim(),
+      name: form.name.trim(),
+      category: form.category,
+      volume: form.volume.trim() || '30 ml',
+      priceBDT,
+      comparePriceBDT,
+      priceUSD,
+      status: form.status,
+      isNew: Boolean(form.isNew),
+      keyActive: form.keyActive.trim(),
+      routine: 'AM / PM',
+      skinTypes: [],
+      description: form.description.trim(),
+      image: form.image.trim(),
+      variants: cleanedVariants.length
+        ? cleanedVariants
+        : [{ volume: form.volume.trim() || '30 ml', priceBDT, priceUSD }],
+    };
+
+    setSaving(true);
+    try {
+      if (editingId) {
+        await onUpdateProduct(editingId, payload);
+        setNotice('Product updated.');
+      } else {
+        await onCreateProduct(payload);
+        setNotice('Product added.');
+      }
+      resetProductForm();
+    } catch (err) {
+      setError(err.message || 'Could not save product');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetComboForm = () => {
+    setComboForm(EMPTY_COMBO);
+    setEditingId(null);
+    setError('');
+  };
+
+  const startEditCombo = (c) => {
+    setTab('combos');
+    setEditingId(c.id);
+    setComboForm({
+      name: c.name || '',
+      tag: c.tag || '',
+      itemsText: Array.isArray(c.items) ? c.items.join('\n') : '',
+      priceBDT: String(c.priceBDT ?? ''),
+      comparePriceBDT: c.comparePriceBDT ? String(c.comparePriceBDT) : '',
+      description: c.description || '',
+      image: c.image || '',
+      inStock: c.inStock !== false,
+    });
+    setError('');
+    setNotice('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const submitCombo = async (e) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+
+    if (!comboForm.name.trim() || !comboForm.priceBDT) {
+      setError('Combo name and price are required.');
+      return;
+    }
+
+    const payload = {
+      name: comboForm.name.trim(),
+      tag: comboForm.tag.trim(),
+      items: comboForm.itemsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      priceBDT: Number(comboForm.priceBDT),
+      comparePriceBDT: Number(comboForm.comparePriceBDT) || 0,
+      description: comboForm.description.trim(),
+      image: comboForm.image.trim(),
+      inStock: comboForm.inStock,
+    };
+
+    setSaving(true);
+    try {
+      if (editingId) {
+        await onUpdateCombo(editingId, payload);
+        setNotice('Combo updated.');
+      } else {
+        await onCreateCombo(payload);
+        setNotice('Combo added.');
+      }
+      resetComboForm();
+    } catch (err) {
+      setError(err.message || 'Could not save combo');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDraft = async (e) => {
+    e?.preventDefault();
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      await onSaveSettings({
+        ...draft,
+        whatsappNumber: String(draft.whatsappNumber || '').replace(/[^\d]/g, ''),
+        usdRate: Number(draft.usdRate) > 0 ? Number(draft.usdRate) : 120,
+      });
+      setNotice('Settings saved and applied live.');
+    } catch (err) {
+      setError(err.message || 'Could not save settings');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetAppearance = async () => {
+    const reset = {
+      ...DEFAULT_SITE_SETTINGS,
+      whatsappNumber: draft.whatsappNumber,
+      messengerHandle: draft.messengerHandle,
+      orderMessageTemplate: draft.orderMessageTemplate,
+      phoneDisplay: draft.phoneDisplay,
+      email: draft.email,
+      facebookUrl: draft.facebookUrl,
+      instagramUrl: draft.instagramUrl,
+      tiktokUrl: draft.tiktokUrl,
+      youtubeUrl: draft.youtubeUrl,
+    };
+    setDraft(reset);
+    setSaving(true);
+    setError('');
+    try {
+      await onSaveSettings(reset);
+      setNotice('Header, banner, body, and footer reset to defaults.');
+    } catch (err) {
+      setError(err.message || 'Reset failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const previewWa = buildWhatsAppUrl(
+    draft,
+    `Hi ${draft.siteName || 'Evoria'}, testing my WhatsApp order link.`
+  );
+  const previewMsgr = draft.messengerHandle?.trim()
+    ? buildMessengerUrl(draft)
+    : '';
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f7f5f2] dark:bg-[#0c0c0c]">
+      {/* Dedicated Admin Top Bar */}
+      <header className="sticky top-0 z-40 h-16 border-b border-[#e5e0d8] dark:border-neutral-800 bg-[#f7f5f2]/95 dark:bg-[#0c0c0c]/95 backdrop-blur-sm px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBackToStore}
+            className="text-xl sm:text-2xl font-black tracking-tight text-neutral-900 dark:text-white leading-none truncate"
+          >
+            {settings.siteName || 'Evoria'}{' '}
+            <span className="font-normal text-neutral-400 text-base sm:text-lg">
+              Admin
+            </span>
+          </button>
+          <span className="hidden md:inline text-xs text-neutral-500">
+            · {isSupabaseConfigured ? 'Supabase live' : 'Local mode'} ·{' '}
+            {isCloudinaryConfigured ? 'Cloudinary ready' : 'URL only'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={darkMode ? 'Light mode' : 'Dark mode'}
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-[#efece6] dark:hover:bg-neutral-800/70 transition-colors"
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onBackToStore}
+            className="h-9 px-3.5 rounded-lg border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-[#bfb6a8] dark:hover:border-neutral-600 text-xs font-semibold text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Store</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main layout: Sidebar + Workspace */}
+      <div className="flex-1 flex flex-col md:flex-row max-w-[1440px] w-full mx-auto">
+        <aside className="md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-[#e5e0d8] dark:border-neutral-800 flex md:flex-col overflow-x-auto md:overflow-y-visible scrollbar-none p-2 sm:p-3 gap-1">
+          {NAV_TABS.map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => switchTab(id)}
+                className={`shrink-0 flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-xs sm:text-sm transition-colors text-left ${
+                  active
+                    ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 font-semibold'
+                    : 'text-neutral-600 dark:text-neutral-400 hover:bg-[#efece6] dark:hover:bg-neutral-800/70'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{label}</span>
+                {id === 'products' && (
+                  <span className="ml-auto text-[11px] opacity-60 hidden md:inline">
+                    {products.length}
+                  </span>
+                )}
+                {id === 'combos' && (
+                  <span className="ml-auto text-[11px] opacity-60 hidden md:inline">
+                    {combos.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </aside>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
+          {error && (
+            <div className="mb-5 px-3.5 py-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-xs font-medium text-red-700 dark:text-red-400">
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="mb-5 px-3.5 py-2.5 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              {notice}
+            </div>
+          )}
+
+          {/* OVERVIEW */}
+          {tab === 'overview' && (
+            <div className="space-y-6 max-w-5xl">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
+                  Overview
+                </h1>
+                <p className="text-xs sm:text-sm text-neutral-500 mt-0.5">
+                  Manage products, combos, ordering links, and storefront layout.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {[
+                  {
+                    label: 'Products',
+                    value: products.length,
+                    onClick: () => switchTab('products', 'all'),
+                  },
+                  {
+                    label: 'Combo Sets',
+                    value: combos.length,
+                    onClick: () => switchTab('combos'),
+                  },
+                  {
+                    label: 'On Offer',
+                    value: stats.offers,
+                    onClick: () => switchTab('products', 'offers'),
+                  },
+                  {
+                    label: 'New Launches',
+                    value: stats.newCount,
+                    onClick: () => switchTab('products', 'new'),
+                  },
+                  {
+                    label: 'Low / Sold Out',
+                    value: `${stats.lowStock} / ${stats.soldOut}`,
+                    onClick: () => switchTab('products', 'stock'),
+                  },
+                  {
+                    label: 'Avg. Price',
+                    value: formatMoney(stats.avg, currency),
+                    onClick: () => switchTab('products', 'price'),
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={item.onClick}
+                    className="group text-left p-4 sm:p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-[#bfb6a8] dark:hover:border-neutral-600 hover:bg-[#efece6]/60 dark:hover:bg-[#1a1a1a] transition-all cursor-pointer active:scale-[0.99] focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-neutral-500">{item.label}</p>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                    </div>
+                    <p className="text-2xl sm:text-3xl font-bold text-neutral-900 dark:text-white mt-1.5 tabular-nums">
+                      {item.value}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414]">
+                  <h2 className="text-sm font-semibold text-neutral-900 dark:text-white mb-3">
+                    Quick Actions
+                  </h2>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => switchTab('products')}
+                      className="btn-primary text-xs py-2.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Product
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('combos')}
+                      className="btn-secondary text-xs py-2.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Combo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('contact')}
+                      className="btn-secondary text-xs py-2.5"
+                    >
+                      WhatsApp / Messenger
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('appearance')}
+                      className="btn-secondary text-xs py-2.5"
+                    >
+                      Header &amp; Banner
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414]">
+                  <h2 className="text-sm font-semibold text-neutral-900 dark:text-white mb-1">
+                    Setup Status
+                  </h2>
+                  <StatusRow
+                    label="Supabase Database"
+                    ok={isSupabaseConfigured}
+                    value={isSupabaseConfigured ? 'Connected' : 'Not set'}
+                    onClick={() => switchTab('tools')}
+                  />
+                  <StatusRow
+                    label="Cloudinary Uploads"
+                    ok={isCloudinaryConfigured}
+                    value={isCloudinaryConfigured ? 'Ready' : 'Not set'}
+                    onClick={() => switchTab('tools')}
+                  />
+                  <StatusRow
+                    label="WhatsApp Number"
+                    ok={Boolean(settings.whatsappNumber)}
+                    value={
+                      settings.whatsappNumber
+                        ? `+${settings.whatsappNumber}`
+                        : 'Set in Contact'
+                    }
+                    onClick={() => switchTab('contact')}
+                  />
+                  <StatusRow
+                    label="Messenger Link"
+                    ok={Boolean(settings.messengerHandle)}
+                    value={
+                      settings.messengerHandle
+                        ? settings.messengerHandle
+                        : 'Set in Contact'
+                    }
+                    onClick={() => switchTab('contact')}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* PRODUCTS */}
+          {tab === 'products' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <form
+                onSubmit={submitProduct}
+                className="xl:col-span-5 p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                    {editingId ? 'Edit product' : 'Add product'}
+                  </h2>
+                  {editingId && (
+                    <button
+                      type="button"
+                      onClick={resetProductForm}
+                      className="text-xs text-neutral-500 underline"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={form.image}
+                    onChange={(e) => setForm({ ...form, image: e.target.value })}
+                    placeholder="Image URL"
+                    className="input-field"
+                  />
+                  <label
+                    className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
+                      uploading === 'product' ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    {uploading === 'product' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleUpload(e, 'product')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <input
+                  type="text"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder="Product name *"
+                  className="input-field"
+                  required
+                />
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={form.brand}
+                    onChange={(e) => setForm({ ...form, brand: e.target.value })}
+                    placeholder="Brand *"
+                    className="input-field"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={form.code}
+                    onChange={(e) => setForm({ ...form, code: e.target.value })}
+                    placeholder="SKU code"
+                    className="input-field"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <select
+                    value={form.category}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                    className="input-field"
+                  >
+                    {PRODUCT_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={form.volume}
+                    onChange={(e) => setForm({ ...form, volume: e.target.value })}
+                    placeholder="Size (e.g. 30 ml)"
+                    className="input-field"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Price (BDT) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={form.priceBDT}
+                      onChange={(e) => setForm({ ...form, priceBDT: e.target.value })}
+                      placeholder="1350"
+                      className="input-field tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Original Price (offer)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={form.comparePriceBDT}
+                      onChange={(e) =>
+                        setForm({ ...form, comparePriceBDT: e.target.value })
+                      }
+                      placeholder="Optional"
+                      className="input-field tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <select
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value })}
+                    className="input-field"
+                  >
+                    <option value="In Stock">In Stock</option>
+                    <option value="Low Stock">Low Stock</option>
+                    <option value="Out of Stock">Out of Stock</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={form.keyActive}
+                    onChange={(e) => setForm({ ...form, keyActive: e.target.value })}
+                    placeholder="Key ingredient"
+                    className="input-field"
+                  />
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={form.description}
+                  onChange={(e) =>
+                    setForm({ ...form, description: e.target.value })
+                  }
+                  placeholder="Short description (optional)"
+                  className="input-field resize-none"
+                />
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-neutral-500">
+                      Extra sizes (optional)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          variants: [...prev.variants, { volume: '', priceBDT: '' }],
+                        }))
+                      }
+                      className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300 underline"
+                    >
+                      + Add size
+                    </button>
+                  </div>
+                  {form.variants.map((v, idx) => (
+                    <div key={idx} className="flex gap-2">
+                      <input
+                        type="text"
+                        value={v.volume}
+                        onChange={(e) => {
+                          const next = [...form.variants];
+                          next[idx] = { ...next[idx], volume: e.target.value };
+                          setForm({ ...form, variants: next });
+                        }}
+                        placeholder="60 ml"
+                        className="input-field py-1.5 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        value={v.priceBDT}
+                        onChange={(e) => {
+                          const next = [...form.variants];
+                          next[idx] = { ...next[idx], priceBDT: e.target.value };
+                          setForm({ ...form, variants: next });
+                        }}
+                        placeholder="BDT"
+                        className="input-field py-1.5 text-xs tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            variants: form.variants.filter((_, i) => i !== idx),
+                          })
+                        }
+                        aria-label="Remove size"
+                        className="px-2 text-neutral-400 hover:text-red-500"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <ToggleRow
+                  label="Mark as New"
+                  checked={form.isNew}
+                  onChange={(val) => setForm({ ...form, isNew: val })}
+                />
+
+                <button
+                  type="submit"
+                  disabled={saving || Boolean(uploading)}
+                  className="btn-primary w-full"
+                >
+                  {saving
+                    ? 'Saving...'
+                    : editingId
+                    ? 'Save changes'
+                    : 'Add product'}
+                </button>
+              </form>
+
+              <div className="xl:col-span-7 flex flex-col min-w-0">
+                <div className="relative mb-2.5">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    placeholder="Filter products..."
+                    className="input-field pl-9 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none mb-3">
+                  {[
+                    { id: 'all', label: `All (${products.length})` },
+                    { id: 'offers', label: `On Offer (${stats.offers})` },
+                    { id: 'new', label: `New (${stats.newCount})` },
+                    {
+                      id: 'stock',
+                      label: `Low / Sold Out (${stats.lowStock + stats.soldOut})`,
+                    },
+                    { id: 'price', label: 'By Price' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setProductFilter(chip.id)}
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] border transition-colors ${
+                        productFilter === chip.id
+                          ? 'bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900 dark:border-white font-semibold'
+                          : 'border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] text-neutral-500 hover:border-[#bfb6a8] dark:hover:border-neutral-600'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] divide-y divide-[#e5e0d8] dark:divide-neutral-800 px-3 sm:px-4">
+                  {filteredList.map((p) => {
+                    const discount = getDiscountPercent(p);
+                    return (
+                      <div
+                        key={p.id}
+                        className="py-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {p.image ? (
+                            <img
+                              src={p.image}
+                              alt=""
+                              className="w-10 h-11 rounded object-cover bg-[#efece6] dark:bg-[#1e1e1e] shrink-0"
+                            />
+                          ) : (
+                            <div className="w-10 h-11 rounded bg-[#efece6] dark:bg-[#1e1e1e] shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                              {p.name}
+                            </p>
+                            <div className="flex items-center gap-2 text-[11px] text-neutral-500 mt-0.5 flex-wrap">
+                              <span>
+                                {p.brand} · {p.volume}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => cycleStock(p)}
+                                title="Click to cycle stock status"
+                                className={`font-semibold underline-offset-2 hover:underline ${
+                                  p.status === 'In Stock'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : p.status === 'Low Stock'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-neutral-400'
+                                }`}
+                              >
+                                {p.status}
+                              </button>
+                              {discount > 0 && <span>-{discount}%</span>}
+                              {p.isNew && <span>New</span>}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-sm font-bold text-neutral-900 dark:text-white tabular-nums mr-1.5">
+                            {formatPrice(p, currency)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => duplicateProduct(p)}
+                            title="Duplicate"
+                            aria-label={`Duplicate ${p.name}`}
+                            className="w-7 h-7 rounded flex items-center justify-center text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEditProduct(p)}
+                            aria-label={`Edit ${p.name}`}
+                            className="w-7 h-7 rounded flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteProduct(p.id)}
+                            aria-label={`Delete ${p.name}`}
+                            className="w-7 h-7 rounded flex items-center justify-center text-neutral-500 hover:text-red-500 hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* COMBOS */}
+          {tab === 'combos' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <form
+                onSubmit={submitCombo}
+                className="xl:col-span-5 p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                    {editingId ? 'Edit combo' : 'Add combo'}
+                  </h2>
+                  {editingId && (
+                    <button
+                      type="button"
+                      onClick={resetComboForm}
+                      className="text-xs text-neutral-500 underline"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={comboForm.image}
+                    onChange={(e) =>
+                      setComboForm({ ...comboForm, image: e.target.value })
+                    }
+                    placeholder="Combo image URL"
+                    className="input-field"
+                  />
+                  <label
+                    className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
+                      uploading === 'combo' ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    {uploading === 'combo' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleUpload(e, 'combo')}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                <input
+                  type="text"
+                  value={comboForm.name}
+                  onChange={(e) =>
+                    setComboForm({ ...comboForm, name: e.target.value })
+                  }
+                  placeholder="Combo name *"
+                  className="input-field"
+                  required
+                />
+
+                <input
+                  type="text"
+                  value={comboForm.tag}
+                  onChange={(e) =>
+                    setComboForm({ ...comboForm, tag: e.target.value })
+                  }
+                  placeholder="Badge text (e.g. Save ৳500)"
+                  className="input-field"
+                />
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Combo Price (BDT) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={comboForm.priceBDT}
+                      onChange={(e) =>
+                        setComboForm({ ...comboForm, priceBDT: e.target.value })
+                      }
+                      className="input-field tabular-nums"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Regular Total (BDT)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={comboForm.comparePriceBDT}
+                      onChange={(e) =>
+                        setComboForm({
+                          ...comboForm,
+                          comparePriceBDT: e.target.value,
+                        })
+                      }
+                      className="input-field tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Included Products (one per line)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={comboForm.itemsText}
+                    onChange={(e) =>
+                      setComboForm({ ...comboForm, itemsText: e.target.value })
+                    }
+                    className="input-field resize-none"
+                  />
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={comboForm.description}
+                  onChange={(e) =>
+                    setComboForm({
+                      ...comboForm,
+                      description: e.target.value,
+                    })
+                  }
+                  placeholder="Short note (optional)"
+                  className="input-field resize-none"
+                />
+
+                <ToggleRow
+                  label="In Stock"
+                  checked={comboForm.inStock}
+                  onChange={(val) =>
+                    setComboForm({ ...comboForm, inStock: val })
+                  }
+                />
+
+                <button
+                  type="submit"
+                  disabled={saving || Boolean(uploading)}
+                  className="btn-primary w-full"
+                >
+                  {saving ? 'Saving...' : editingId ? 'Save combo' : 'Add combo'}
+                </button>
+              </form>
+
+              <div className="xl:col-span-7 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] divide-y divide-[#e5e0d8] dark:divide-neutral-800 px-3 sm:px-4">
+                {combos.map((c) => (
+                  <div
+                    key={c.id}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {c.image ? (
+                        <img
+                          src={c.image}
+                          alt=""
+                          className="w-14 h-10 rounded object-cover bg-[#efece6] dark:bg-[#1e1e1e] shrink-0"
+                        />
+                      ) : (
+                        <div className="w-14 h-10 rounded bg-[#efece6] dark:bg-[#1e1e1e] shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                          {c.name}
+                        </p>
+                        <p className="text-xs text-neutral-500 truncate">
+                          {c.items?.length || 0} items
+                          {c.tag ? ` · ${c.tag}` : ''}
+                          {c.inStock === false ? ' · Sold out' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-sm font-bold text-neutral-900 dark:text-white tabular-nums mr-1">
+                        {formatMoney(c.priceBDT, currency)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => startEditCombo(c)}
+                        aria-label={`Edit ${c.name}`}
+                        className="w-7 h-7 rounded flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCombo(c.id)}
+                        aria-label={`Delete ${c.name}`}
+                        className="w-7 h-7 rounded flex items-center justify-center text-neutral-500 hover:text-red-500 hover:bg-[#efece6] dark:hover:bg-neutral-800"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* CONTACT & ORDERING */}
+          {tab === 'contact' && (
+            <form onSubmit={handleSaveDraft} className="max-w-2xl space-y-5">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
+                  Contact &amp; Ordering
+                </h1>
+                <p className="text-xs sm:text-sm text-neutral-500 mt-0.5">
+                  Set where WhatsApp, Messenger, and footer social links redirect.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                    WhatsApp Number (with country code, digits only)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.whatsappNumber}
+                    onChange={(e) =>
+                      setDraft({ ...draft, whatsappNumber: e.target.value })
+                    }
+                    placeholder="8801712345678"
+                    className="input-field font-mono"
+                  />
+                  <a
+                    href={previewWa}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-neutral-500 hover:text-neutral-900 dark:hover:text-white mt-1.5"
+                  >
+                    Test WhatsApp link <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                    Messenger Username or Page Link
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.messengerHandle}
+                    onChange={(e) =>
+                      setDraft({ ...draft, messengerHandle: e.target.value })
+                    }
+                    placeholder="evoriaskincare  or  https://m.me/evoriaskincare"
+                    className="input-field"
+                  />
+                  {previewMsgr ? (
+                    <a
+                      href={previewMsgr}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] text-neutral-500 hover:text-neutral-900 dark:hover:text-white mt-1.5"
+                    >
+                      Test: {previewMsgr} <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <p className="text-[11px] text-neutral-400 mt-1">
+                      Enter your page username so customers go straight to your inbox.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                    Default Order Message
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.orderMessageTemplate}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        orderMessageTemplate: e.target.value,
+                      })
+                    }
+                    className="input-field resize-none text-xs"
+                  />
+                  <p className="text-[11px] text-neutral-400 mt-1">
+                    Placeholders: <code>{'{site}'}</code>, <code>{'{name}'}</code>,{' '}
+                    <code>{'{size}'}</code>, <code>{'{price}'}</code>,{' '}
+                    <code>{'{brand}'}</code>, <code>{'{code}'}</code>
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Display Phone (Footer)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.phoneDisplay}
+                    onChange={(e) =>
+                      setDraft({ ...draft, phoneDisplay: e.target.value })
+                    }
+                    placeholder="+880 1712-345678"
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Contact Email
+                  </label>
+                  <input
+                    type="email"
+                    value={draft.email}
+                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                    placeholder="hello@evoria.shop"
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Facebook Page URL
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.facebookUrl}
+                    onChange={(e) =>
+                      setDraft({ ...draft, facebookUrl: e.target.value })
+                    }
+                    placeholder="https://facebook.com/..."
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    Instagram URL
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.instagramUrl}
+                    onChange={(e) =>
+                      setDraft({ ...draft, instagramUrl: e.target.value })
+                    }
+                    placeholder="https://instagram.com/..."
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    TikTok URL
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.tiktokUrl}
+                    onChange={(e) =>
+                      setDraft({ ...draft, tiktokUrl: e.target.value })
+                    }
+                    placeholder="https://tiktok.com/@..."
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    YouTube URL
+                  </label>
+                  <input
+                    type="url"
+                    value={draft.youtubeUrl}
+                    onChange={(e) =>
+                      setDraft({ ...draft, youtubeUrl: e.target.value })
+                    }
+                    placeholder="https://youtube.com/@..."
+                    className="input-field"
+                  />
+                </div>
+              </div>
+
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? 'Saving...' : 'Save Contact Settings'}
+              </button>
+            </form>
+          )}
+
+          {/* APPEARANCE */}
+          {tab === 'appearance' && (
+            <form onSubmit={handleSaveDraft} className="max-w-2xl space-y-5">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
+                  Appearance
+                </h1>
+                <p className="text-xs sm:text-sm text-neutral-500 mt-0.5">
+                  Customize your header, banner, body sections, and footer.
+                </p>
+              </div>
+
+              {/* Header */}
+              <section className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3">
+                <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  Header
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Site / Brand Name
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.siteName}
+                      onChange={(e) =>
+                        setDraft({ ...draft, siteName: e.target.value })
+                      }
+                      className="input-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Default Theme
+                    </label>
+                    <select
+                      value={draft.defaultTheme}
+                      onChange={(e) =>
+                        setDraft({ ...draft, defaultTheme: e.target.value })
+                      }
+                      className="input-field"
+                    >
+                      <option value="dark">Dark</option>
+                      <option value="light">Light (Warm Neutral)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Default Currency
+                    </label>
+                    <select
+                      value={draft.defaultCurrency}
+                      onChange={(e) =>
+                        setDraft({ ...draft, defaultCurrency: e.target.value })
+                      }
+                      className="input-field"
+                    >
+                      <option value="BDT">৳ BDT</option>
+                      <option value="USD">$ USD</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      USD Exchange Rate (1 USD = ? BDT)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.5"
+                      value={draft.usdRate}
+                      onChange={(e) =>
+                        setDraft({ ...draft, usdRate: e.target.value })
+                      }
+                      className="input-field tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#e5e0d8]/70 dark:divide-neutral-800/70 pt-1">
+                  <ToggleRow
+                    label="Announcement bar"
+                    hint="Thin notice line above the header"
+                    checked={draft.announcementEnabled}
+                    onChange={(val) =>
+                      setDraft({ ...draft, announcementEnabled: val })
+                    }
+                  />
+                  {draft.announcementEnabled && (
+                    <div className="py-2">
+                      <input
+                        type="text"
+                        value={draft.announcementText}
+                        onChange={(e) =>
+                          setDraft({ ...draft, announcementText: e.target.value })
+                        }
+                        className="input-field"
+                      />
+                    </div>
+                  )}
+                  <ToggleRow
+                    label="Show Combos nav link"
+                    checked={draft.showNavCombos}
+                    onChange={(val) => setDraft({ ...draft, showNavCombos: val })}
+                  />
+                  <ToggleRow
+                    label="Show Offers nav link"
+                    checked={draft.showNavOffers}
+                    onChange={(val) => setDraft({ ...draft, showNavOffers: val })}
+                  />
+                  <ToggleRow
+                    label="Show currency switcher"
+                    checked={draft.showCurrencyToggle}
+                    onChange={(val) =>
+                      setDraft({ ...draft, showCurrencyToggle: val })
+                    }
+                  />
+                </div>
+              </section>
+
+              {/* Body & Banner */}
+              <section className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3">
+                <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  Body &amp; Banner
+                </h2>
+
+                <ToggleRow
+                  label="Show top banner"
+                  checked={draft.showBanner}
+                  onChange={(val) => setDraft({ ...draft, showBanner: val })}
+                />
+
+                {draft.showBanner && (
+                  <div className="space-y-3 pb-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={draft.bannerImage}
+                        onChange={(e) =>
+                          setDraft({ ...draft, bannerImage: e.target.value })
+                        }
+                        placeholder="Banner image URL"
+                        className="input-field"
+                      />
+                      <label
+                        className={`btn-secondary shrink-0 py-2 px-3 text-xs cursor-pointer ${
+                          uploading === 'banner'
+                            ? 'opacity-60 pointer-events-none'
+                            : ''
+                        }`}
+                      >
+                        {uploading === 'banner' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleUpload(e, 'banner')}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <input
+                        type="text"
+                        value={draft.bannerTitle}
+                        onChange={(e) =>
+                          setDraft({ ...draft, bannerTitle: e.target.value })
+                        }
+                        placeholder="Banner heading"
+                        className="input-field"
+                      />
+                      <input
+                        type="text"
+                        value={draft.bannerSubtitle}
+                        onChange={(e) =>
+                          setDraft({ ...draft, bannerSubtitle: e.target.value })
+                        }
+                        placeholder="Banner slogan"
+                        className="input-field"
+                      />
+                      <input
+                        type="text"
+                        value={draft.bannerCtaPrimary}
+                        onChange={(e) =>
+                          setDraft({ ...draft, bannerCtaPrimary: e.target.value })
+                        }
+                        placeholder="Primary button text"
+                        className="input-field"
+                      />
+                      <input
+                        type="text"
+                        value={draft.bannerCtaSecondary}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            bannerCtaSecondary: e.target.value,
+                          })
+                        }
+                        placeholder="Secondary button text"
+                        className="input-field"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Combos Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.combosHeading}
+                      onChange={(e) =>
+                        setDraft({ ...draft, combosHeading: e.target.value })
+                      }
+                      className="input-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Offers Heading
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.offersHeading}
+                      onChange={(e) =>
+                        setDraft({ ...draft, offersHeading: e.target.value })
+                      }
+                      className="input-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Default View
+                    </label>
+                    <select
+                      value={draft.defaultView}
+                      onChange={(e) =>
+                        setDraft({ ...draft, defaultView: e.target.value })
+                      }
+                      className="input-field"
+                    >
+                      <option value="grid">Grid</option>
+                      <option value="list">Price List</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-neutral-500 mb-1">
+                      Desktop Columns
+                    </label>
+                    <select
+                      value={String(draft.productsPerRow)}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          productsPerRow: Number(e.target.value),
+                        })
+                      }
+                      className="input-field"
+                    >
+                      <option value="3">3 per row</option>
+                      <option value="4">4 per row</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#e5e0d8]/70 dark:divide-neutral-800/70 pt-1">
+                  <ToggleRow
+                    label="Show Combo Offers section"
+                    checked={draft.showCombosSection}
+                    onChange={(val) =>
+                      setDraft({ ...draft, showCombosSection: val })
+                    }
+                  />
+                  <ToggleRow
+                    label="Show Current Offers section"
+                    checked={draft.showOffersSection}
+                    onChange={(val) =>
+                      setDraft({ ...draft, showOffersSection: val })
+                    }
+                  />
+                  <ToggleRow
+                    label="Show Brands filter row"
+                    checked={draft.showBrandFilter}
+                    onChange={(val) =>
+                      setDraft({ ...draft, showBrandFilter: val })
+                    }
+                  />
+                </div>
+              </section>
+
+              {/* Footer */}
+              <section className="p-5 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] space-y-3">
+                <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                  Footer
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={draft.footerBrandText}
+                    onChange={(e) =>
+                      setDraft({ ...draft, footerBrandText: e.target.value })
+                    }
+                    placeholder="Footer brand name"
+                    className="input-field"
+                  />
+                  <input
+                    type="text"
+                    value={draft.footerCopyright}
+                    onChange={(e) =>
+                      setDraft({ ...draft, footerCopyright: e.target.value })
+                    }
+                    placeholder="© 2026 Evoria"
+                    className="input-field"
+                  />
+                  <input
+                    type="text"
+                    value={draft.footerNote}
+                    onChange={(e) =>
+                      setDraft({ ...draft, footerNote: e.target.value })
+                    }
+                    placeholder="Slogan / tagline"
+                    className="input-field"
+                  />
+                  <input
+                    type="text"
+                    value={draft.footerAddress}
+                    onChange={(e) =>
+                      setDraft({ ...draft, footerAddress: e.target.value })
+                    }
+                    placeholder="Location (e.g. Dhaka, Bangladesh)"
+                    className="input-field"
+                  />
+                </div>
+
+                <ToggleRow
+                  label="Show Print Price List link"
+                  checked={draft.showPrintButton}
+                  onChange={(val) =>
+                    setDraft({ ...draft, showPrintButton: val })
+                  }
+                />
+              </section>
+
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? 'Saving...' : 'Save Appearance'}
+              </button>
+            </form>
+          )}
+
+          {/* TOOLS */}
+          {tab === 'tools' && (
+            <div className="max-w-2xl space-y-5">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
+                  Tools &amp; Backup
+                </h1>
+                <p className="text-xs sm:text-sm text-neutral-500 mt-0.5">
+                  Export your price list, print sheets, or reset appearance defaults.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadCatalogCSV(products, combos);
+                    setNotice('Exported CSV price list.');
+                  }}
+                  className="p-4 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-neutral-400 text-left transition-colors"
+                >
+                  <Download className="w-4 h-4 text-neutral-700 dark:text-neutral-200 mb-2" />
+                  <p className="text-sm font-semibold text-neutral-900 dark:text-white">
+                    Export CSV Price Sheet
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Open in Excel or Google Sheets.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadCatalogJSON(products, combos, settings);
+                    setNotice('Exported full JSON backup.');
+                  }}
+                  className="p-4 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-neutral-400 text-left transition-colors"
+                >
+                  <Download className="w-4 h-4 text-neutral-700 dark:text-neutral-200 mb-2" />
+                  <p className="text-sm font-semibold text-neutral-900 dark:text-white">
+                    Download JSON Backup
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Products, combos, and settings.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBackToStore();
+                    setTimeout(() => window.print(), 250);
+                  }}
+                  className="p-4 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-neutral-400 text-left transition-colors"
+                >
+                  <Printer className="w-4 h-4 text-neutral-700 dark:text-neutral-200 mb-2" />
+                  <p className="text-sm font-semibold text-neutral-900 dark:text-white">
+                    Print Price List
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Print or save as PDF.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetAppearance}
+                  disabled={saving}
+                  className="p-4 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] hover:border-neutral-400 text-left transition-colors"
+                >
+                  <RotateCcw className="w-4 h-4 text-neutral-700 dark:text-neutral-200 mb-2" />
+                  <p className="text-sm font-semibold text-neutral-900 dark:text-white">
+                    Reset Appearance
+                  </p>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Restore default header, banner &amp; footer.
+                  </p>
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl border border-[#e5e0d8] dark:border-neutral-800 bg-[#fcfbf9] dark:bg-[#141414] text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                <strong className="text-neutral-900 dark:text-white">
+                  Access tip:
+                </strong>{' '}
+                Your storefront is at <code>/</code> and this panel is separated at{' '}
+                <code>/admin</code>. When ready, we can lock <code>/admin</code>{' '}
+                behind <strong>Supabase Auth</strong> (email &amp; password).
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
