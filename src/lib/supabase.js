@@ -243,3 +243,12 @@ export async function saveSiteSettings(config) {
   if (error) throw error;
   return data?.config || config;
 }
+
+export async function verifyAdminPin(pin) {
+  if (!supabase) return false;
+  const { data, error } = await supabase.rpc('verify_admin_pin', {
+    pin_input: String(pin ?? ''),
+  });
+  if (error) throw error;
+  return Boolean(data);
+}
