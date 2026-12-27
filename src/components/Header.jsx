@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Moon, Search, ShoppingBag, Sun, X } from 'lucide-react';
+import { Heart, Moon, Search, ShoppingBag, Sun, X } from 'lucide-react';
 
 export default function Header({
   settings,
@@ -11,6 +11,8 @@ export default function Header({
   onSearchChange,
   hasCombos,
   hasOffers,
+  savedCount = 0,
+  onOpenSaved,
   bagCount = 0,
   onOpenBag,
 }) {
@@ -140,6 +142,23 @@ export default function Header({
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
+
+          {onOpenSaved && (
+            <button
+              type="button"
+              onClick={onOpenSaved}
+              aria-label={`Saved items (${savedCount})`}
+              title="Saved items"
+              className="relative h-9 w-9 rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-[#efece6] dark:hover:bg-neutral-800/70 transition-colors"
+            >
+              <Heart className="w-4 h-4" />
+              {savedCount > 0 && (
+                <span className="absolute top-1 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-[10px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  {savedCount}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"

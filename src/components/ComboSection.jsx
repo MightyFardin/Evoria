@@ -34,7 +34,7 @@ function ComboCard({ combo, currency, imageFit = 'cover', onSelect }) {
             onError={() => setImgFailed(true)}
             className={`w-full h-full transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
               isContain ? 'object-contain' : 'object-cover object-center'
-            }`}
+            } ${combo.inStock === false ? 'opacity-55' : ''}`}
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-xs text-neutral-400">
@@ -42,11 +42,15 @@ function ComboCard({ combo, currency, imageFit = 'cover', onSelect }) {
           </div>
         )}
 
-        {(combo.tag || hasSavings) && (
+        {combo.inStock === false ? (
+          <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded bg-[#fcfbf9]/95 text-neutral-700 border border-[#e5e0d8] dark:bg-[#0c0c0c]/90 dark:text-neutral-200 dark:border-neutral-700 text-[11px] font-semibold">
+            Sold out
+          </span>
+        ) : combo.tag || hasSavings ? (
           <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 text-[11px] font-semibold">
             {combo.tag || `Save ${formatMoney(savingsBDT, currency)}`}
           </span>
-        )}
+        ) : null}
       </div>
 
       <div className="p-4 flex flex-col flex-1 w-full">

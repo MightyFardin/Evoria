@@ -11,6 +11,8 @@ import {
   formatBagOrderMessage,
 } from '../lib/settings';
 
+const CUSTOMER_STORAGE_KEY = 'evoria_customer_v1';
+
 export default function CartDrawer({
   open,
   items,
@@ -23,6 +25,27 @@ export default function CartDrawer({
 }) {
   const [area, setArea] = useState('dhaka');
   const [msgrHint, setMsgrHint] = useState(false);
+  const [customer, setCustomer] = useState(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOMER_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return {
+        name: parsed?.name || '',
+        phone: parsed?.phone || '',
+        address: parsed?.address || '',
+      };
+    } catch {
+      return { name: '', phone: '', address: '' };
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(customer));
+    } catch {
+      // ignore storage errors
+    }
+  }, [customer]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,6 +85,7 @@ export default function CartDrawer({
     subtotalBDT,
     totalBDT,
     formatAmount,
+    customer,
   });
 
   const waHref = buildWhatsAppUrl(settings, orderMsg);
@@ -206,6 +230,43 @@ export default function CartDrawer({
               ))}
             </div>
           )}
+
+          {items.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-[#e5e0d8] dark:border-neutral-800 space-y-2">
+              <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                Delivery details (optional)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={customer.name}
+                  onChange={(e) =>
+                    setCustomer((prev) => ({ ...prev, name: e.target.value }))
+                  }
+                  placeholder="Your name"
+                  className="input-field py-2 text-xs"
+                />
+                <input
+                  type="tel"
+                  value={customer.phone}
+                  onChange={(e) =>
+                    setCustomer((prev) => ({ ...prev, phone: e.target.value }))
+                  }
+                  placeholder="Phone number"
+                  className="input-field py-2 text-xs"
+                />
+              </div>
+              <input
+                type="text"
+                value={customer.address}
+                onChange={(e) =>
+                  setCustomer((prev) => ({ ...prev, address: e.target.value }))
+                }
+                placeholder="Full address (area, house, road)"
+                className="input-field py-2 text-xs"
+              />
+            </div>
+          )}
         </div>
 
         {/* Summary & Order */}
@@ -255,34 +316,39 @@ export default function CartDrawer({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <a
-                href={waHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => {
-                  try {
-                    track('bag_order_whatsapp', { items: items.length, totalBDT });
-                  } catch {
-                    // no-op
-                  }
-                }}
-                className="btn-primary py-2.5 px-3 text-xs sm:text-sm"
-              >
-                <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>WhatsApp</span>
-              </a>
+            <div className="pt-1.5 space-y-2">
+              <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                Order now via
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    try {
+                      track('bag_order_whatsapp', { items: items.length, totalBDT });
+                    } catch {
+                      // no-op
+                    }
+                  }}
+                  className="btn-primary py-2.5 px-3 text-xs sm:text-sm"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp</span>
+                </a>
 
-              <a
-                href={msgrHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handleMessengerOrder}
-                className="btn-secondary py-2.5 px-3 text-xs sm:text-sm"
-              >
-                <Send className="w-4 h-4 shrink-0" />
-                <span>Messenger</span>
-              </a>
+                <a
+                  href={msgrHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleMessengerOrder}
+                  className="btn-secondary py-2.5 px-3 text-xs sm:text-sm"
+                >
+                  <Send className="w-4 h-4 shrink-0" />
+                  <span>Messenger</span>
+                </a>
+              </div>
             </div>
 
             {msgrHint && (

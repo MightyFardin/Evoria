@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { LayoutGrid, List } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { LayoutGrid, List, MessageCircle } from 'lucide-react';
 import Header from './components/Header';
 import ComboSection from './components/ComboSection';
 import ProductCard from './components/ProductCard';
@@ -40,6 +40,7 @@ import {
 } from './lib/supabase';
 
 const BAG_STORAGE_KEY = 'evoria_bag_v1';
+const WISHLIST_STORAGE_KEY = 'evoria_wishlist_v1';
 const THEME_STORAGE_KEY = 'evoria_theme_v1';
 
 function getNormalizedPath() {
@@ -69,6 +70,15 @@ export default function App() {
   const [selectedItem, setSelectedItem] = useState(null);
   const [bagOpen, setBagOpen] = useState(false);
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
+  const [savedIds, setSavedIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem(WISHLIST_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   useEffect(() => {
     setBannerImgFailed(false);
@@ -99,20 +109,74 @@ export default function App() {
     }
   }, [bag]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(savedIds));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [savedIds]);
+
+  const toggleSaved = useCallback((productId) => {
+    setSavedIds((prev) =>
+      prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId]
+    );
+  }, []);
+
+  const syncItemFromUrl = useCallback(
+    (prodList, comboList) => {
+      if (getNormalizedPath() === '/admin') return;
+      const params = new URLSearchParams(window.location.search);
+      const prodParam = params.get('product');
+      const comboParam = params.get('combo');
+
+      if (prodParam) {
+        const needle = prodParam.trim().toLowerCase();
+        const found = prodList.find(
+          (p) =>
+            String(p.code || '').toLowerCase() === needle ||
+            String(p.id || '').toLowerCase() === needle
+        );
+        setSelectedItem(found ? { ...found, isCombo: false } : null);
+      } else if (comboParam) {
+        const needle = comboParam.trim().toLowerCase();
+        const found = comboList.find(
+          (c) => String(c.id || '').toLowerCase() === needle
+        );
+        setSelectedItem(found ? { ...found, isCombo: true } : null);
+      } else {
+        setSelectedItem(null);
+      }
+    },
+    []
+  );
+
   const navigate = (to) => {
     const target = to === '/admin' ? '/admin' : '/';
-    if (window.location.pathname !== target) {
+    if (window.location.pathname !== target || window.location.search) {
       window.history.pushState({}, '', target);
     }
     setRoute(target);
+    setSelectedItem(null);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   useEffect(() => {
-    const onPop = () => setRoute(getNormalizedPath());
+    const onPop = () => {
+      setRoute(getNormalizedPath());
+      syncItemFromUrl(products, combos);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [products, combos, syncItemFromUrl]);
+
+  useEffect(() => {
+    if (!loadingDb && !isAdminRoute) {
+      syncItemFromUrl(products, combos);
+    }
+  }, [loadingDb, isAdminRoute]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -120,9 +184,11 @@ export default function App() {
 
   useEffect(() => {
     if (!isAdminRoute) {
-      document.title = `${settings.siteName || 'Evoria'} — Where Beauty Meets Elegance.`;
+      document.title = selectedItem
+        ? `${selectedItem.name} — ${settings.siteName || 'Evoria'}`
+        : `${settings.siteName || 'Evoria'} — Where Beauty Meets Elegance.`;
     }
-  }, [settings.siteName, isAdminRoute]);
+  }, [settings.siteName, isAdminRoute, selectedItem]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -321,12 +387,39 @@ export default function App() {
   };
 
   const openProduct = (product) => {
-    setSelectedItem({ ...product, isCombo: false });
+    const next = { ...product, isCombo: false };
+    setSelectedItem(next);
+    const key = encodeURIComponent(product.code || product.id);
+    window.history.pushState({ evoriaModal: true }, '', `/?product=${key}`);
   };
 
   const openCombo = (combo) => {
-    setSelectedItem({ ...combo, isCombo: true });
+    const next = { ...combo, isCombo: true };
+    setSelectedItem(next);
+    const key = encodeURIComponent(combo.id);
+    window.history.pushState({ evoriaModal: true }, '', `/?combo=${key}`);
   };
+
+  const closeModal = useCallback(() => {
+    setSelectedItem(null);
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('product') || params.has('combo')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, []);
+
+  const openSavedTab = () => {
+    setActiveCategory('Saved');
+    setActiveBrand('All');
+    setSearch('');
+    document.getElementById('products')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
+  const savedCount = useMemo(
+    () => products.filter((p) => savedSet.has(p.id)).length,
+    [products, savedSet]
+  );
 
   const bagCount = useMemo(
     () => bag.reduce((sum, item) => sum + item.qty, 0),
@@ -363,6 +456,9 @@ export default function App() {
     const q = search.trim().toLowerCase();
 
     const list = products.filter((p) => {
+      if (activeCategory === 'Saved' && !savedSet.has(p.id)) {
+        return false;
+      }
       if (activeCategory === 'Offers' && getDiscountPercent(p) === 0) {
         return false;
       }
@@ -373,6 +469,7 @@ export default function App() {
         activeCategory !== 'All' &&
         activeCategory !== 'Offers' &&
         activeCategory !== 'New' &&
+        activeCategory !== 'Saved' &&
         p.category !== activeCategory
       ) {
         return false;
@@ -400,7 +497,7 @@ export default function App() {
       }
       return (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0);
     });
-  }, [products, activeCategory, activeBrand, search, sortBy]);
+  }, [products, activeCategory, activeBrand, savedSet, search, sortBy]);
 
   const showHomeSections =
     !search.trim() && activeCategory === 'All' && activeBrand === 'All';
@@ -431,6 +528,7 @@ export default function App() {
     'All',
     ...(offerProducts.length ? ['Offers'] : []),
     ...(hasNewProducts ? ['New'] : []),
+    ...(savedCount > 0 || activeCategory === 'Saved' ? ['Saved'] : []),
     ...dynamicCategories,
   ];
 
@@ -489,6 +587,8 @@ export default function App() {
         onSearchChange={setSearch}
         hasCombos={combos.length > 0 && settings.showCombosSection}
         hasOffers={offerProducts.length > 0 && settings.showOffersSection}
+        savedCount={savedCount}
+        onOpenSaved={openSavedTab}
         bagCount={bagCount}
         onOpenBag={() => setBagOpen(true)}
       />
@@ -592,6 +692,9 @@ export default function App() {
                       product={product}
                       currency={currency}
                       imageFit={settings.imageFit}
+                      isSaved={savedSet.has(product.id)}
+                      onToggleSave={toggleSaved}
+                      onAddToBag={handleAddToBag}
                       onSelect={openProduct}
                     />
                   ))}
@@ -706,7 +809,9 @@ export default function App() {
           ) : filteredProducts.length === 0 ? (
             <div className="py-16 text-center">
               <p className="text-sm text-neutral-500 dark:text-neutral-400 mb-3">
-                No products found.
+                {activeCategory === 'Saved'
+                  ? 'No saved items yet.'
+                  : 'No products found.'}
               </p>
               <button
                 type="button"
@@ -730,6 +835,9 @@ export default function App() {
                   product={product}
                   currency={currency}
                   imageFit={settings.imageFit}
+                  isSaved={savedSet.has(product.id)}
+                  onToggleSave={toggleSaved}
+                  onAddToBag={handleAddToBag}
                   onSelect={openProduct}
                 />
               ))}
@@ -875,8 +983,10 @@ export default function App() {
         product={selectedItem}
         currency={currency}
         settings={settings}
+        isSaved={Boolean(selectedItem && !selectedItem.isCombo && savedSet.has(selectedItem.id))}
+        onToggleSave={toggleSaved}
         onAddToBag={handleAddToBag}
-        onClose={() => setSelectedItem(null)}
+        onClose={closeModal}
       />
 
       <CartDrawer
@@ -889,6 +999,24 @@ export default function App() {
         onRemove={handleRemoveFromBag}
         onClear={() => setBag([])}
       />
+
+      {/* Floating WhatsApp Quick-Chat Button (#9) */}
+      {footerWhatsApp && !selectedItem && !bagOpen && (
+        <a
+          href={footerWhatsApp}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Chat on WhatsApp"
+          title="Chat on WhatsApp"
+          className="fixed bottom-5 right-5 z-30 no-print h-11 px-4 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-lg hover:scale-[1.03] active:scale-[0.98] transition-transform inline-flex items-center gap-2 text-xs font-semibold"
+        >
+          <span className="relative flex items-center">
+            <MessageCircle className="w-4 h-4" />
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-neutral-900 dark:ring-white" />
+          </span>
+          <span className="hidden sm:inline">WhatsApp</span>
+        </a>
+      )}
     </div>
   );
 }

@@ -156,10 +156,30 @@ export function formatOrderMessage(
   return message;
 }
 
+export function formatRestockMessage(
+  settings,
+  { name, brand = '', code = '', volume = '', isCombo = false }
+) {
+  const site = settings?.siteName || 'Evoria';
+  const sizePart = !isCombo && volume ? ` (${volume})` : '';
+  const itemLabel = isCombo ? `Combo: ${name}` : name;
+  let message = `Hi ${site}, please let me know when "${itemLabel}"${sizePart} is back in stock.`;
+  if (!isCombo && brand) message += `\nBrand: ${brand}`;
+  if (!isCombo && code) message += `\nSKU: ${code}`;
+  return message;
+}
+
 export function formatBagOrderMessage(
   settings,
   bagItems,
-  { area = 'dhaka', deliveryBDT = 0, subtotalBDT = 0, totalBDT = 0, formatAmount }
+  {
+    area = 'dhaka',
+    deliveryBDT = 0,
+    subtotalBDT = 0,
+    totalBDT = 0,
+    formatAmount,
+    customer = null,
+  }
 ) {
   const site = settings?.siteName || 'Evoria';
   const lines = [`Hi ${site}, I would like to place an order:`, ''];
@@ -177,6 +197,17 @@ export function formatBagOrderMessage(
   const areaLabel = area === 'outside' ? 'Outside Dhaka' : 'Inside Dhaka';
   lines.push(`Delivery (${areaLabel}): ${formatAmount(deliveryBDT)}`);
   lines.push(`Total: ${formatAmount(totalBDT)}`);
+
+  const name = String(customer?.name || '').trim();
+  const phone = String(customer?.phone || '').trim();
+  const address = String(customer?.address || '').trim();
+  if (name || phone || address) {
+    lines.push('');
+    if (name) lines.push(`Name: ${name}`);
+    if (phone) lines.push(`Phone: ${phone}`);
+    if (address) lines.push(`Address: ${address}`);
+  }
+
   return lines.join('\n');
 }
 
